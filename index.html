@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d10" />
+  <title>The Last Kingdom</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="labels"></div>
+  <div id="goalPtr" class="hidden"><i>➤</i><b></b></div>
+  <div id="float"></div>
+
+  <div id="hud" class="hidden">
+    <div id="topleft">
+      <div id="quest"><small></small><h4></h4><p></p></div>
+      <div id="party"></div>
+    </div>
+    <div id="boss" class="hidden"><span></span><div class="bar"><i></i></div></div>
+    <div id="topright">
+      <canvas id="minimap" width="150" height="150" title="Map (Tab)"></canvas>
+      <div id="zone"></div>
+      <div id="topbtns">
+        <span id="room" class="hidden"></span>
+        <button id="btnMount" class="hidden" title="Mount or dismount (Z)">🐎</button>
+        <button id="btnMap" title="Map (Tab)">Map</button>
+        <button id="btnTree" title="Skill tree (K)">Skills</button>
+        <button id="btnInv" title="Inventory (I)">Bag</button>
+        <button id="btnMute" title="Mute (M)">♪</button>
+        <button id="btnMenu" title="Menu (Esc)">☰</button>
+      </div>
+    </div>
+    <div id="bottom">
+      <div id="bars">
+        <div class="bar hp"><i></i><b></b></div>
+        <div class="bar mp"><i></i><b></b></div>
+        <div class="bar xp"><i></i><b></b></div>
+      </div>
+      <div id="skills"></div>
+    </div>
+    <div id="stick"><div id="knob"></div></div>
+    <div id="toast"></div>
+    <button id="prompt" class="hidden"></button>
+    <div id="dialog" class="hidden"><h4></h4><small></small><p></p><em></em></div>
+    <div id="bigmapWrap" class="hidden"><canvas id="bigmap" width="372" height="372"></canvas></div>
+  </div>
+
+  <div id="inv" class="panel hidden">
+    <header><h3 id="invName">Hero</h3><button id="invClose">✕</button></header>
+    <div id="invTop">
+      <div><h5>Equipment</h5><div id="invDoll"></div></div>
+      <div id="invStats"></div>
+    </div>
+    <h5>Bag <small id="invCount"></small></h5>
+    <div id="invTabs"></div>
+    <div id="invBag"></div>
+    <p class="hint">Drag an item to a slot to equip it, or onto another to swap. Right-click or double-tap equips.</p>
+    <p class="hint">Potions drop from enemies. Traders in every town buy your spare items and sell potions and gear.</p>
+    <h5>Chapters <small>(travel through the island's history)</small></h5>
+    <div id="invCh"></div>
+    <h5>Chronicle <small>(the story so far)</small></h5>
+    <div id="invLog"></div>
+  </div>
+  <div id="tip" class="hidden"></div>
+
+  <div id="shop" class="panel left hidden">
+    <header><h3 id="shopName">Trader</h3><button id="shopClose">✕</button></header>
+    <div id="shopGold"></div>
+    <h5>Wares <small>(right-click or drag to your bag to buy)</small></h5>
+    <div id="shopGrid"></div>
+    <button id="shopPotion"></button>
+    <div id="shopSell" data-drop="sell">Drag an item here to sell it</div>
+    <p class="hint">Right-click an item in your bag to sell it. What you sell stays on the stall, so you can buy it back.</p>
+  </div>
+
+  <div id="stable" class="panel left hidden">
+    <header><h3>The stable</h3><button id="stableClose">✕</button></header>
+    <div id="stableGold"></div>
+    <h5>Mounts <small>(Z to mount and dismount)</small></h5>
+    <div id="stableMounts"></div>
+    <h5>Pets</h5>
+    <div id="stablePets"></div>
+    <p class="hint">You fight from the saddle: attacks and skills do not dismount you. Your pet fetches the gold and potions you leave behind.</p>
+  </div>
+
+  <div id="tree" class="panel hidden">
+    <header><h3>Skill tree</h3><div id="treePts"></div><button id="treeClose">✕</button></header>
+    <div id="treeBarWrap"><h5>Skill bar</h5><div id="treeBar"></div><p id="treeBarHint"></p></div>
+    <div id="treeBody">
+      <div id="treeRows"></div>
+      <div id="treeInfo"></div>
+    </div>
+    <footer><span>Click a skill to select it · right-click to spend a point quickly</span><button id="treeReset">Reset skills</button></footer>
+  </div>
+
+  <div id="comic" class="hidden">
+    <h2 id="comicTitle"></h2>
+    <div id="comicPage"></div>
+    <div id="comicBar"><button id="comicSkip">Skip</button><span id="comicNext"></span></div>
+  </div>
+
+  <div id="menu" class="overlay">
+    <div class="card" id="menuMain">
+      <p class="eyebrow">A Sri Lankan dark fantasy action RPG</p>
+      <h1>The Last Kingdom</h1>
+      <p class="tag" id="menuTag"></p>
+      <p class="lore" id="menuLore"></p>
+      <div class="row">
+        <button id="btnStart" class="primary">Play</button>
+        <button id="btnHero">Choose your hero</button>
+        <button id="btnCoop">Co-op</button>
+      </div>
+      <div class="row small" id="langRow"><span>Language</span><button id="langEn">English</button><button id="langSi">සිංහල</button></div>
+      <div class="row small"><button id="btnNew" class="hidden">Start over (erase progress)</button></div>
+      <div id="acct">
+        <form id="acctOut" class="row small">
+          <input id="acctUser" maxlength="20" autocomplete="username" spellcheck="false" />
+          <input id="acctPass" type="password" maxlength="100" autocomplete="current-password" />
+          <button id="acctLogin" type="submit">Log in</button><button id="acctReg" type="button">Register</button>
+        </form>
+        <div id="acctIn" class="row small hidden"><span id="acctWho"></span><button id="acctLogout">Log out</button></div>
+        <p class="note" id="acctNote"></p>
+      </div>
+      <div id="help"></div>
+    </div>
+
+    <div class="card side hidden" id="menuHero">
+      <h2>Choose your hero</h2>
+      <div id="classes"></div>
+      <label class="field">Name <input id="heroName" maxlength="14" autocomplete="off" /></label>
+      <div class="field" id="fSkin">Skin <span class="swatches" id="swSkin"></span></div>
+      <div class="field"><span id="lblCloth">Cloth</span> <span class="swatches" id="swCloth"></span></div>
+      <div class="field" id="fMetal">Metal <span class="swatches" id="swMetal"></span></div>
+      <div class="field toggles">
+        <label><input type="checkbox" id="tgHelm" /> Helm</label>
+        <label><input type="checkbox" id="tgCape" /> Cape</label>
+        <label><input type="checkbox" id="tgShield" /> Shield</label>
+      </div>
+      <p class="note" id="heroNote"></p>
+      <div class="row"><button id="heroDone" class="primary">Done</button></div>
+    </div>
+
+    <div class="card hidden" id="menuCoop">
+      <h2>Co-op party</h2>
+      <p class="lore">Up to four heroes share one world. The host's chapter and quests lead the party; everyone keeps their own loot.</p>
+      <div class="lobby">
+        <section>
+          <h5>Create a party</h5>
+          <label class="field">Party name <input id="coopName" maxlength="28" autocomplete="off" /></label>
+          <label class="check"><input type="checkbox" id="coopOpen" checked /> Show it in the list for anyone to join</label>
+          <div class="row"><button id="coopHost" class="primary">Create party</button></div>
+        </section>
+        <section>
+          <h5>Join a party <button id="coopRefresh" class="mini">↻</button></h5>
+          <div id="coopList"></div>
+          <div class="row"><input id="coopCode" placeholder="CODE" maxlength="4" autocomplete="off" /><button id="coopJoin">Join</button></div>
+        </section>
+      </div>
+      <p class="note" id="coopNote"></p>
+      <details id="coopAdv"><summary>Server address</summary><label class="field"><input id="coopUrl" autocomplete="off" /></label></details>
+      <div class="row small"><button id="coopBack">Back</button></div>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay hidden">
+    <div class="card side center" id="pauseMain">
+      <h2>Game menu</h2>
+      <p class="note" id="pauseNote"></p>
+      <div class="col">
+        <button id="pResume" class="primary">Resume</button>
+        <button id="pSettings">Settings</button>
+        <button id="pControls">Controls</button>
+        <button id="pQuit">Exit to main menu</button>
+      </div>
+    </div>
+    <div class="card side center hidden" id="pauseSettings">
+      <h2>Settings</h2>
+      <label class="field slider">Master volume <input type="range" id="volMaster" min="0" max="100" /></label>
+      <label class="field slider">Music <input type="range" id="volMusic" min="0" max="100" /></label>
+      <label class="field slider">Sound effects <input type="range" id="volSfx" min="0" max="100" /></label>
+      <div class="row small" id="pLang"><span>Language</span><button id="pLangEn">English</button><button id="pLangSi">සිංහල</button></div>
+      <div class="row"><button id="pSettingsBack" class="primary">Back</button></div>
+    </div>
+    <div class="card side center hidden" id="pauseControls">
+      <h2>Controls</h2>
+      <div id="pHelp"></div>
+      <div class="row"><button id="pControlsBack" class="primary">Back</button></div>
+    </div>
+  </div>
+
+  <div id="death" class="overlay hidden">
+    <div class="card">
+      <h1 class="red">You have fallen</h1>
+      <p class="lore">The ruins claim another hero. A tenth of your gold is lost.</p>
+      <button id="btnRevive" class="primary">Rise again at the gate</button>
+    </div>
+  </div>
+
+  <div id="victory" class="overlay hidden">
+    <div class="card">
+      <p class="eyebrow">The last chapter is written</p>
+      <h1>The seal holds</h1>
+      <p class="lore">From the first stupa to the last bastion, you have walked seventeen centuries of the island's
+        wars and sent its dead back to rest. Beneath it all, something older still waits.</p>
+      <button id="btnContinue" class="primary">Keep hunting</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
