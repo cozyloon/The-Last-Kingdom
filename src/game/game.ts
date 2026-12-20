@@ -33,7 +33,7 @@ const ROLE_LOOK: Record<Role, { model: string; show: string[]; tint: Color3 }> =
 const ROLE_NAME: Record<Role, [string, string]> = { ravana: ['Ravana', 'King of Lanka'], rama: ['Rama', 'Prince of Ayodhya'] };
 /** Where the packs of a 'fight' scene gather: just off the road, on the way north. */
 /** Where a chapter's "clear them out" fight happens: a different stretch of the road in each chapter. */
-const FIGHT_AT = [[11, -246], [-10, -244], [13, -228], [-9, -226], [9, -212], [11, -246]];
+const FIGHT_AT = [[11, -246], [-10, -244], [13, -228], [10, -226], [9, -212], [11, -246]];
 const FIGHT_OFF = [[0, 0], [6, 7], [-3, 10]];
 /** Places a treasure chest may stand (x, z, royal); each visit to a map uses a random handful of them. */
 const CHEST_SPOTS: [number, number, boolean][] = [

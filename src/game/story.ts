@@ -440,7 +440,7 @@ const SPOTS: { haven: [number, number]; way: [number, number]; clue: [number, nu
   { haven: [2.8, -272], way: [2.8, -64], clue: [-9, -120] },
   { haven: [-3.2, -270], way: [-2.8, -62], clue: [-12, -134] },
   { haven: [3.4, -266], way: [4.5, -67], clue: [-10, -106] },
-  { haven: [-3, -275], way: [-3.5, -66], clue: [-8, -166] },
+  { haven: [-3, -275], way: [-3.5, -66], clue: [-9, -150] },
   { haven: [3, -277], way: [2.5, -60], clue: [-12, -76] },
 ];
 SPOTS.forEach((sp, i) => {
