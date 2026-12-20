@@ -12,7 +12,7 @@ export class Input {
   readonly touch: boolean;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.touch = window.matchMedia('(pointer: coarse)').matches;
+    this.touch = window.matchMedia('(pointer: coarse)').matches || location.search.includes('touch=1'); // ?touch=1 shows the phone layout and phone graphics on a PC
     document.body.classList.toggle('touch', this.touch);
 
     window.addEventListener('keydown', (e) => {

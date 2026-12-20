@@ -15,6 +15,8 @@ export interface World {
   focus(z: number): void;
   /** Hides the tree tops that stand between the camera and the hero at (x, z). */
   reveal(x: number, z: number): void;
+  /** Puts out the fire particles (slow phones). */
+  calm(): void;
   dispose(): void;
 }
 
@@ -628,6 +630,7 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
     reveal(x: number, z: number) { // the camera looks down from the south, so a crown hides what lies as far north of it as it is high
       for (const c of canopy) { const off = Math.abs(c.x - x) < c.r + 0.9 && Math.abs(c.z + (c.y - 1) - z) < c.r + 1.4; if (off !== c.off) { c.off = off; c.m.isVisible = !off; } }
     },
+    calm() { for (const f of fires) { f.rate = 0; f.p.emitRate = 0; } },
     focus(z: number) {
       if (Math.abs(z - lastZ) < 8) return; lastZ = z;
       for (const [k, list] of bands) { const d = k * 20 + 10 - z, on = d > -46 && d < 74; if (shown.get(k) !== on) { shown.set(k, on); for (const m of list) m.setEnabled(on); } }

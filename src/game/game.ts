@@ -34,6 +34,7 @@ const ROLE_NAME: Record<Role, [string, string]> = { ravana: ['Ravana', 'King of 
 /** Where the packs of a 'fight' scene gather: just off the road, on the way north. */
 /** Where a chapter's "clear them out" fight happens: a different stretch of the road in each chapter. */
 const FIGHT_AT = [[11, -246], [-10, -244], [13, -228], [10, -226], [9, -212], [11, -246]];
+const TIER_KEY = 'the-last-kingdom-tier';
 const FIGHT_OFF = [[0, 0], [6, 7], [-3, 10]];
 /** Places a treasure chest may stand (x, z, royal); each visit to a map uses a random handful of them. */
 const CHEST_SPOTS: [number, number, boolean][] = [
@@ -196,7 +197,7 @@ export class Game {
       ip.colorCurvesEnabled = true; ip.colorCurves = curves;
       try {
         const ssao = new SSAO2RenderingPipeline('ssao', this.scene, { ssaoRatio: 0.5, blurRatio: 1 }, [this.camera]);
-        ssao.radius = 1.5; ssao.totalStrength = 0.7; ssao.samples = 12; ssao.maxZ = 120; ssao.expensiveBlur = true; // gentle and smoothed: no grainy black bands in creases this.ssao = true;
+        ssao.radius = 1.5; ssao.totalStrength = 0.7; ssao.samples = 12; ssao.maxZ = 120; ssao.expensiveBlur = true; this.ssao = true;
       } catch { /* ambient occlusion is optional */ }
       const glow = new GlowLayer('glow', this.scene, { mainTextureRatio: 0.5, blurKernelSize: 32 });
       glow.intensity = 0.7; this.glow = glow;
@@ -219,6 +220,10 @@ export class Game {
     this.buildPlayer();
     this.world = buildWorld(this.scene, low, REGIONS[this.chapter], this.flare);
     this.castShadows(this.rig);
+    if (low) { // a phone that struggled last time starts one step above where it ended, so it can recover but does not begin by stuttering
+      let t = 0; try { t = Number(localStorage.getItem(TIER_KEY)) || 0; } catch { /* ignore */ }
+      this.quality = clamp(Math.floor(t) - 1, 0, 4); if (this.quality) this.phoneTier(this.quality);
+    }
 
     this.hud = new Hud(this.input, {
       equip: (it) => this.equip(it), unequip: (s) => this.unequip(s), sell: (it) => this.sell(it), buyPotion: () => this.buyPotion(),
@@ -241,12 +246,15 @@ export class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
 
     this.engine.runRenderLoop(() => {
-      const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
+      this.acc += this.engine.getDeltaTime();
+      if (this.cap30 && this.acc < 31) return; // the weakest phones: a steady thirty frames instead of an uneven forty
+      const dt = Math.min(0.05, this.acc / 1000); this.acc = 0;
       if (this.running && !(this.paused && !this.online)) this.update(dt); else if (!this.running) this.idleCamera(dt);
       this.tick++;
       if (this.tick % 10 === 0) this.world.focus(this.camera.target.z);
       if (this.tick % 4 === 0 && this.running) this.world.reveal(this.p.x, this.p.z);
       this.glowOnly(); this.tune();
+      if (this.lean >= 1) { this.scene.animationsEnabled = (this.tick & 1) === 0; if (this.lean >= 2 && this.tick % 90 === 0) this.world.calm(); }
       this.scene.render();
       if (this.comicWait > 0 && --this.comicWait === 0 && this.dlg) { // the shot is on screen: ink it into the comic page
         const d = this.dlg; this.hud.comicPanel(canvas, d.lines[d.i].text, d.i + 1, d.lines.length);
@@ -454,13 +462,21 @@ export class Game {
   private tick = 0; private baseScale = 1; private ssao = false; private quality = 0; private slow = 0; private tuneT = 0;
   /** Watches the frame rate and gives up the costliest effects, one step at a time, on a machine that cannot hold it. */
   private tune() {
-    if (this.quality >= 3 || !this.running || document.hidden || !document.hasFocus()) { this.slow = 0; this.tuneT = 0; return; }
+    if (this.quality >= (this.low ? 4 : 3) || !this.running || document.hidden || !document.hasFocus()) { this.slow = 0; this.tuneT = 0; return; }
     this.tuneT += this.engine.getDeltaTime() / 1000; if (this.tuneT < 1) return; this.tuneT = 0;
-    this.slow = this.engine.getFps() < 48 ? this.slow + 1 : 0; if (this.slow < 4) return;
+    this.slow = this.engine.getFps() < (this.low ? 42 : 48) ? this.slow + 1 : 0; if (this.slow < (this.low ? 3 : 4)) return;
     this.slow = -3; this.quality++; // a few seconds of grace for the change to show
+    if (this.low) { this.phoneTier(this.quality); try { localStorage.setItem(TIER_KEY, String(this.quality)); } catch { /* ignore */ } return; }
     if (this.quality === 1) { if (this.ssao) this.scene.postProcessRenderPipelineManager.detachCamerasFromRenderPipeline('ssao', [this.camera]); else this.quality = 2; }
     if (this.quality === 2) this.engine.setHardwareScalingLevel(this.baseScale * 1.3);
     if (this.quality === 3) { this.engine.setHardwareScalingLevel(this.baseScale * 1.65); if (this.glow) this.glow.isEnabled = false; }
+  }
+  private acc = 0; private cap30 = false; private lean = 0; private sleepAt = 44;
+  /** Phones: what a slow one gives up, step by step. 1: figures move at half rate, no ground mist, softer picture. 2: no fires, motes or heavy rain. 3: softer again. 4: a steady 30 frames. */
+  private phoneTier(q: number) {
+    this.lean = q; this.engine.setHardwareScalingLevel(this.baseScale * [1, 1.25, 1.55, 1.9, 2.2][Math.min(q, 4)]);
+    this.sleepAt = q >= 2 ? 30 : 36; this.cap30 = q >= 4;
+    if (q >= 2) { this.world.calm(); this.motes.emitRate = 0; }
   }
   private followSun(x: number, z: number) {
     const map = this.world.shadow?.getShadowMap();
@@ -1013,6 +1029,9 @@ export class Game {
     const p = this.p, inp = this.input;
     const v = this.vendor;
     for (const n of [...this.npcs, ...(v ? [v] : []), ...(this.stable ? [this.stable] : [])]) {
+      const away = Math.hypot(n.x - this.camera.target.x, n.z - this.camera.target.z) > 48; // nobody is looking: the figure rests, undrawn
+      if (!(n as { off?: boolean }).off && away === n.rig.root.isEnabled()) { n.rig.root.setEnabled(!away); sleepRig(n.rig, away); }
+      if (away) continue;
       animateRig(n.rig, this.time, 0, -1);
       n.mark.rotation.y += dt * 2; n.mark.position.y = 3.2 + Math.sin(this.time * 3) * 0.12;
       if (Math.hypot(n.x - p.x, n.z - p.z) < 8) { // turn to whoever walks up
@@ -1157,7 +1176,7 @@ export class Game {
     const m = this.motes; const set = (c1: number[], c2: number[], s0: number, s1: number, l0: number, l1: number, d1: number[], d2: number[], p0: number, p1: number, add: boolean, rate: number, g = 0) => {
       m.color1 = Color4.FromArray(c1); m.color2 = Color4.FromArray(c2); m.colorDead = new Color4(c2[0], c2[1], c2[2], 0); m.minSize = s0; m.maxSize = s1; m.minLifeTime = l0; m.maxLifeTime = l1;
       m.direction1 = Vector3.FromArray(d1); m.direction2 = Vector3.FromArray(d2); m.minEmitPower = p0; m.maxEmitPower = p1; m.gravity = new Vector3(0, g, 0);
-      m.blendMode = add ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD; m.emitRate = this.low ? rate * 0.4 : rate;
+      m.blendMode = add ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD; m.emitRate = this.lean >= 2 ? 0 : this.low ? rate * 0.4 : rate;
     };
     if (w === 'embers') set([1, 0.6, 0.2, 1], [1, 0.3, 0.05, 1], 0.08, 0.22, 2, 4, [-0.6, 0.4, -0.6], [0.6, 1.4, 0.6], 0.5, 1.5, true, 75, 0.8);
     else if (w === 'dust') set([0.8, 0.65, 0.4, 0.25], [0.7, 0.55, 0.35, 0.16], 0.7, 1.9, 1.5, 3, [5, 0, -1], [9, 0.6, 1], 1, 1.6, false, 70);
@@ -1176,8 +1195,8 @@ export class Game {
     // ground mist: thick in fog and in the marsh, a breath of it in rain and under the earth, a trace elsewhere
     const mist = this.mist, want = Math.min(1, Math.max(zone.id === 'marsh' ? 0.6 : zone.id === 'vault' ? 0.5 : zone.id === 'jungle' ? 0.3 : 0.08, (wx.fog - 1) * 0.9, wx.rain > 0 ? 0.35 : 0));
     mist.density += (want - mist.density) * k; const mc = new Color3(Math.min(1, sc.fogColor.r * 1.6 + 0.2), Math.min(1, sc.fogColor.g * 1.6 + 0.22), Math.min(1, sc.fogColor.b * 1.6 + 0.25));
-    mist.sheets.forEach((s, i) => { s.position.x = this.camTarget.x; s.position.z = this.camTarget.z; s.setEnabled(mist.density > 0.02); mist.mats[i].setFloat('density', mist.density * (this.low ? 0.7 : 1)); mist.mats[i].setColor3('color', mc); });
-    this.rain.emitRate += (wx.rain * (this.low ? 0.35 : 1) - this.rain.emitRate) * k;
+    mist.sheets.forEach((s, i) => { s.position.x = this.camTarget.x; s.position.z = this.camTarget.z; s.setEnabled(mist.density > 0.02 && this.lean < 1); mist.mats[i].setFloat('density', mist.density * (this.low ? 0.7 : 1)); mist.mats[i].setColor3('color', mc); });
+    this.rain.emitRate += (wx.rain * (this.lean >= 2 ? 0.12 : this.low ? 0.35 : 1) - this.rain.emitRate) * k;
     if (wx.bolt) { this.boltT -= dt; if (this.boltT <= 0) { this.boltT = rand(4, 11); this.flash = 1; setTimeout(() => { if (this.running) this.audio.slam(); }, 400); } }
     this.flash = Math.max(0, this.flash - dt * 3.2);
     const h = this.world.hemi; h.intensity += (r.hemiI * wx.hemi - h.intensity) * k; if (this.flash > 0) h.intensity = r.hemiI * wx.hemi + this.flash * 2.4 * (Math.random() < 0.7 ? 1 : 0.3);
@@ -1724,7 +1743,7 @@ export class Game {
           animateRig(e.rig, e.animT, e.moving, -1); continue;
         }
       }
-      const far = e.state === 'idle' && dist > 44; // a pack nobody can see stands still and is not drawn
+      const far = e.state === 'idle' && dist > this.sleepAt; // a pack nobody can see stands still and is not drawn
       if (far === e.rig.root.isEnabled()) { e.rig.root.setEnabled(!far); sleepRig(e.rig, far); }
       if (far) continue;
       const dx = tg ? (tg.x - pos.x) / (dist || 0.001) : 0, dz = tg ? (tg.z - pos.z) / (dist || 0.001) : 1;

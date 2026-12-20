@@ -570,3 +570,15 @@ body.loading #c { opacity: 0; }
   .lore { margin-bottom: 10px; font-size: 13px; line-height: 1.35; }
   #help { margin-top: 10px; font-size: 11px; line-height: 1.4; } #credit { margin-top: 8px; }
 }
+
+/* phones held sideways: the skill buttons sit in two rows, low enough to leave the map and the menu buttons free */
+body.touch #topright { right: max(12px, env(safe-area-inset-right)); }
+@media (max-height: 480px) {
+  body.touch #skills { grid-template-columns: repeat(5, 50px); gap: 8px; bottom: 30px; }
+  body.touch .skill { width: 50px; height: 50px; font-size: 22px; }
+  body.touch .skill:first-child { width: 108px; height: 108px; font-size: 44px; }
+  body.touch #bars { left: 150px; right: calc(max(14px, env(safe-area-inset-right)) + 294px); width: auto; transform: none; bottom: 6px; }
+  body.touch #minimap { width: 70px; height: 70px; } body.touch #zone { width: 70px; }
+  body.touch #topbtns { gap: 4px; } body.touch #topbtns button { padding: 5px 9px; font-size: 13px; }
+  body.touch #prompt { bottom: 150px; }
+}
