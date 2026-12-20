@@ -157,3 +157,8 @@ All packs are CC0 1.0 (public domain); the licence texts sit next to the files.
 
 The touch thumb stick is [nipple.js](https://github.com/yoannmoinet/nipplejs) (MIT). On phones held upright the game shows a rotate-your-phone screen; on Android, pressing Play also goes full screen and holds landscape.
 - Sound effects: **RPG Sound Pack** by artisticdude (opengameart.org) – `public/assets/sfx`
+
+## Install as an app
+
+- **Any phone (PWA):** open the game link, then "Add to Home Screen" (Safari: Share menu; Chrome: the three-dot menu). It opens full screen in landscape, and files it has loaded once are kept for offline play.
+- **Android APK:** `npm run build`, `npx cap sync android`, then `gradlew assembleDebug` inside `android/` (JDK 17, Android SDK 34). The APK is written to `android/app/build/outputs/apk/debug/`. The game's files are inside the APK; login, cloud saves and co-op use the online server.

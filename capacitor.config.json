@@ -1,0 +1,7 @@
+{
+  "appId": "com.thelastkingdom.game",
+  "appName": "The Last Kingdom",
+  "webDir": "dist",
+  "backgroundColor": "#0b0d10",
+  "android": { "backgroundColor": "#0b0d10" }
+}

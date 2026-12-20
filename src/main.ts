@@ -2,6 +2,7 @@ import { account } from './game/account';
 import { GameAudio } from './game/audio';
 import { CLASSES, CLOTHS, Custom, METALS, SKINS } from './game/data';
 import { Game } from './game/game';
+import { NATIVE, ONLINE } from './game/host';
 import { lang, setLang, tr, translatePage } from './game/i18n';
 import { preloadModels, preloadProps } from './game/models';
 import { REGIONS } from './game/data';
@@ -143,7 +144,7 @@ const urlBox = $('coopUrl') as HTMLInputElement;
 // served by the party server itself (the online setup): use the same address. In development the server is a separate process.
 const sameOrigin = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
 const devServer = `ws://${location.hostname || 'localhost'}:2567`;
-urlBox.value = localStorage.getItem('the-last-kingdom-server') || (location.port === '5173' || location.port === '4173' || !location.host ? devServer : sameOrigin);
+urlBox.value = localStorage.getItem('the-last-kingdom-server') || (NATIVE ? `wss://${ONLINE}` : location.port === '5173' || location.port === '4173' || !location.host ? devServer : sameOrigin);
 const note = (text: string, err = false) => { $('coopNote').textContent = text; $('coopNote').classList.toggle('err', err); };
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 let lobbyTimer = 0, joining = false;
@@ -236,3 +237,6 @@ upright.addEventListener('change', () => { if (touchDevice && upright.matches) g
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 // keyboard focus in text boxes must not drive the hero
 for (const el of document.querySelectorAll('input')) el.addEventListener('keydown', (e) => e.stopPropagation());
+
+/* ---------- installable web app: keep the game's files on the device so it opens fast and works offline ---------- */
+if ('serviceWorker' in navigator && !NATIVE && location.port !== '5173' && location.port !== '4173') window.addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => {}));

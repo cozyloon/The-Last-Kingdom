@@ -1,4 +1,6 @@
 /** Login and cloud saves: the hero and their progress follow the player's account from device to device. */
+import { NATIVE, ONLINE } from './host';
+
 const TOKEN = 'the-last-kingdom-token', USER = 'the-last-kingdom-user', REV = 'the-last-kingdom-rev';
 const SAVE = 'the-last-kingdom-save-v2', HERO = 'the-last-kingdom-hero';
 
@@ -6,6 +8,7 @@ const SAVE = 'the-last-kingdom-save-v2', HERO = 'the-last-kingdom-hero';
 function base() {
   const stored = localStorage.getItem('the-last-kingdom-server');
   if (stored) return stored.replace(/^ws/, 'http').replace(/\/+$/, '');
+  if (NATIVE) return `https://${ONLINE}`;
   return location.port === '5173' || location.port === '4173' || !location.host ? `http://${location.hostname || 'localhost'}:2567` : location.origin;
 }
 const token = () => localStorage.getItem(TOKEN);
