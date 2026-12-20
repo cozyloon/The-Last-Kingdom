@@ -1,8 +1,11 @@
 import {
-  Color3, Color4, DirectionalLight, DynamicTexture, HemisphericLight, Matrix, Mesh, MeshBuilder, ParticleSystem, PointLight,
-  Quaternion, Scene, ShadowGenerator, StandardMaterial, Texture, Vector3, VertexBuffer,
+  Color3, Color4, DirectionalLight, DynamicTexture, HemisphericLight, Material, Matrix, Mesh, MeshBuilder, ParticleSystem, PointLight,
+  Quaternion, Scene, ShadowGenerator, StandardMaterial, Texture, Vector3, VertexBuffer, VertexData,
 } from '@babylonjs/core';
-import { BOUND, ELITE_POS, HORSE_POS, LANDMARK, RegionDef, SPAWN, STABLE_POS, VAULT_POS, VENDOR_POS, WAY_POS, ZMIN, rand, DESERT, JUNGLE, inZone } from './data';
+import { NATURE, prop } from './models';
+import { makeWater } from './shaders';
+import { BRIDGE_Z, roadX } from './road';
+import { BOUND, ELITE_POS, HORSE_POS, LANDMARK, RegionDef, SPAWN, STABLE_POS, VAULT_POS, VENDOR_POS, WAY_POS, ZMIN, rand, DESERT, JUNGLE, inZone, REGIONS } from './data';
 
 export interface Collider { x: number; z: number; r: number; }
 export interface MapShape { k: 'rect' | 'circle'; x: number; z: number; w: number; h: number; c: string; }
@@ -35,6 +38,7 @@ export function makeFlare(scene: Scene): Texture {
 }
 
 export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, flare: Texture): World {
+  const hooks: (() => void)[] = [];
   const m0 = scene.meshes.length, l0 = scene.lights.length, p0 = scene.particleSystems.length;
   const colliders: Collider[] = []; const casters: Mesh[] = []; const lights: PointLight[] = []; const shapes: MapShape[] = [];
   const texs: Texture[] = []; const mats: StandardMaterial[] = [];
@@ -136,14 +140,26 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
   const cyl = (h: number, dTop: number, dBot: number, x: number, y: number, z: number, m: StandardMaterial, tess = 16, cast = true) => {
     const c = MeshBuilder.CreateCylinder('cyl', { height: h, diameterTop: dTop, diameterBottom: dBot, tessellation: tess }, scene); c.position.set(x, y, z); c.material = m; return fix(c, cast, true);
   };
-  const flat = (w: number, d: number, x: number, z: number, m: StandardMaterial, y = 0.03) => {
+  const flat = (w: number, d: number, x: number, z: number, m: Material, y = 0.03) => {
     const g = MeshBuilder.CreateGround('flat', { width: w, height: d }, scene); g.position.set(x, y, z); g.material = m; return fix(g, false, true);
   };
-  const disc = (r: number, x: number, z: number, m: StandardMaterial, y = 0.025) => {
+  const disc = (r: number, x: number, z: number, m: Material, y = 0.025) => {
     const d = MeshBuilder.CreateDisc('disc', { radius: r, tessellation: 40 }, scene); d.rotation.x = Math.PI / 2; d.position.set(x, y, z); d.material = m; return fix(d, false, true);
   };
+  /** Stands one scenery piece in the world (nothing if the pieces did not load). */
+  const put = (name: string, x: number, y: number, z: number, ry = 0, sx = 1, sy = sx, sz = sx, cast = true) => {
+    const base = prop(name); if (!base) return null;
+    const i = inst(base, cast); i.position.set(x, y, z); i.rotation.y = ry; i.scaling.set(sx, sy, sz); i.freezeWorldMatrix(); return i;
+  };
+  const WALLS = ['wall', 'wall', 'wall_cracked', 'wall', 'wall_broken', 'wall_cracked'];
   const wall = (x: number, z: number, len: number, rot: number, h: number, m = brickM, thick = 0.9) => {
-    box(len, h, thick, x, h / 2, z, m, rot);
+    if (prop('wall') && m !== woodM && m.diffuseTexture) { // masonry: built from wall pieces, each four wide and four high
+      const cols = Math.max(1, Math.round(len / 4)), rows = Math.max(1, Math.round(h / 4.4)), w = len / cols, rh = h / rows, low = h < 2.6;
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+        const d = -len / 2 + (i + 0.5) * w, top = j === rows - 1;
+        put(top && (low || Math.random() < 0.3) ? WALLS[2 + Math.floor(Math.random() * 4)] : 'wall', x + Math.cos(rot) * d, j * rh, z - Math.sin(rot) * d, rot, w / 4, rh / 4, Math.max(0.8, thick));
+      }
+    } else box(len, h, thick, x, h / 2, z, m, rot);
     const n = Math.ceil(len / 1.2), r = Math.max(0.75, thick * 0.6);
     for (let i = 0; i < n; i++) { const d = -len / 2 + (i + 0.5) * (len / n); colliders.push({ x: x + Math.cos(rot) * d, z: z - Math.sin(rot) * d, r }); }
   };
@@ -152,11 +168,20 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
 
   const pillarBase = proto(MeshBuilder.CreateBox('pillar', { width: 0.55, height: 1, depth: 0.55 }, scene), darkM);
   const pillar = (x: number, z: number, h: number, lean = 0) => {
-    const p = inst(pillarBase, true); p.position.set(x, h / 2, z); p.scaling.y = h; p.rotation.z = lean; p.rotation.y = rand(-0.1, 0.1); p.freezeWorldMatrix();
+    const stone = prop(h > 3.2 && Math.random() < 0.25 ? 'pillar_decorated' : 'pillar');
+    if (stone) { const p = inst(stone, true); p.position.set(x, 0, z); p.scaling.set(0.5, h / 4, 0.5); p.rotation.z = lean; p.rotation.y = Math.floor(rand(0, 4)) * Math.PI / 2 + rand(-0.08, 0.08); p.freezeWorldMatrix(); }
+    else { const p = inst(pillarBase, true); p.position.set(x, h / 2, z); p.scaling.y = h; p.rotation.z = lean; p.rotation.y = rand(-0.1, 0.1); p.freezeWorldMatrix(); }
     colliders.push({ x, z, r: 0.5 });
   };
   const rockBase = proto(MeshBuilder.CreateIcoSphere('rock', { radius: 1, subdivisions: 2, flat: true }, scene), darkM);
+  const pick = (names: string[]) => prop(names[Math.floor(Math.random() * names.length)]);
   const rock = (x: number, z: number, r: number, tall = 0.7) => {
+    const stone = pick(NATURE.rocks);
+    if (stone) {
+      const e = stone.getBoundingInfo().boundingBox.extendSize, f = (r * 1.05) / Math.max(e.x, e.z), k = inst(stone, true);
+      k.position.set(x, -0.05, z); k.scaling.set(f, f * (tall / 0.7) * rand(0.75, 1), f); k.rotation.y = rand(0, 6); k.freezeWorldMatrix();
+      colliders.push({ x, z, r: r * 0.92 }); return;
+    }
     const k = inst(rockBase, true); k.position.set(x, r * tall * 0.4, z); k.scaling.set(r, r * tall, r * rand(0.8, 1.15)); k.rotation.y = rand(0, 6); k.freezeWorldMatrix();
     colliders.push({ x, z, r: r * 0.92 });
   };
@@ -170,6 +195,13 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
       const h = rand(5.5, 8) * s; const t = inst(trunkBase, collide); t.position.set(x, h / 2, z); t.scaling.set(0.45, h, 0.45); t.rotation.z = rand(-0.08, 0.08); t.freezeWorldMatrix();
       if (collide) colliders.push({ x, z, r: 0.4 });
       for (let i = 0; i < 7; i++) { const f = inst(frondBase, collide); f.position.set(x, h, z); f.rotation.y = i * 0.9 + rand(0, 0.3); f.rotation.x = rand(0.25, 0.6); f.scaling.setAll(s); f.freezeWorldMatrix(); if (collide) canopy.push({ m: f, x, y: h, z, r: 2.6 * s, off: false }); }
+      return;
+    }
+    const model = pick(Math.random() < 0.1 ? NATURE.bare : NATURE.trees);
+    if (model) { // a whole tree in one piece
+      const e = model.getBoundingInfo().boundingBox.extendSize, f = s * rand(1.0, 1.3) * Math.min(1.25, 5.2 / (e.y * 2) + 0.35), t = inst(model, collide);
+      t.position.set(x, 0, z); t.scaling.setAll(f); t.rotation.y = rand(0, 6); t.freezeWorldMatrix();
+      if (collide) { colliders.push({ x, z, r: 0.6 * s }); canopy.push({ m: t, x, y: e.y * 1.3 * f, z, r: Math.max(e.x, e.z) * f, off: false }); }
       return;
     }
     const h = rand(3, 4.6) * s; const t = inst(trunkBase, collide); t.position.set(x, h / 2, z); t.scaling.set(s, h, s); t.freezeWorldMatrix();
@@ -197,7 +229,7 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
       pl.diffuse = new Color3(1, 0.55, 0.2); pl.specular = new Color3(1, 0.6, 0.3); pl.intensity = 1.7; pl.range = 20; lights.push(pl);
     }
   };
-  const waterMat = (r: number, g: number, b: number) => { const m = cm(r, g, b, 0.35, 0.9, 0.9); m.specularPower = 90; return m; };
+  const waterMat = (r: number, g: number, b: number) => makeWater(scene, new Color3(r, g, b), sun.direction, sun.diffuse); // rippling, lit water (see shaders.ts)
   const pond = (x: number, z: number, w: number, d: number, rim = stoneM, col = [0.05, 0.16, 0.2]) => {
     flat(w, d, x, z, waterMat(col[0], col[1], col[2]), 0.12);
     box(w + 2, 0.5, 1, x, 0.25, z + d / 2 + 0.5, rim); box(w + 2, 0.5, 1, x, 0.25, z - d / 2 - 0.5, rim);
@@ -213,8 +245,10 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
     for (let z = ZMIN - 4; z <= BOUND + 4; z += 1.6) colliders.push({ x: 40.5, z, r: 1.3 });
     rects.push([38, 200, -500, 200]); shapes.push({ k: 'rect', x: 51, z: -122, w: 20, h: 368, c: 'rgba(40,110,140,0.8)' });
   };
+  /** The middle of this chapter's road at z (each chapter's road winds its own way: see road.ts). */
+  const chapter = Math.max(0, REGIONS.indexOf(region)), cx = (z: number) => roadX(chapter, z);
   const free = (x: number, z: number, pad: number) =>
-    !(Math.abs(x) < 6 && z < 22) && Math.hypot(x, z - 8) > 14.5 && zones.every((c) => Math.hypot(c.x - x, c.z - z) > c.r) &&
+    !(Math.abs(x - cx(z)) < 6.5 && z < 22) && Math.hypot(x, z - 8) > 14.5 && zones.every((c) => Math.hypot(c.x - x, c.z - z) > c.r) &&
     rects.every((r) => x < r[0] || x > r[1] || z < r[2] || z > r[3]) && colliders.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + pad);
 
   /* ---- shared skeleton: ground, processional road, arena, gate ---- */
@@ -335,12 +369,78 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
     brazier(ex + 6, ez + 6, false); brazier(ex - 6, ez + 6, false);
     shore([0.04, 0.14, 0.24]); box(14, 0.4, 3, 48, 0.9, -12, woodM); for (const x of [43, 48, 53]) cyl(2.4, 0.35, 0.35, x, 0.2, -10.4, woodM, 6);
     wall(16, -10, 8, 1.2, 1.9, whiteM); wall(-20, 24, 9, -0.5, 1.7, whiteM); wall(-42, 2, 11, 1.5, 2.1, whiteM);
+  } else if (region.id === 'lanka') {
+    const gold = cm(0.95, 0.72, 0.22, 0.08, 1, 0.5), goldD = cm(0.7, 0.48, 0.14, 0.05, 1, 0.3), red = cm(0.6, 0.1, 0.08), teal = cm(0.1, 0.75, 0.7, 0.35);
+    // Ravana's golden palace: a castle keep on gilded terraces, flanked by towers, with a colonnade before it
+    const build = (name: string, x: number, y: number, z: number, k: number, ry = 0, r = 0) => {
+      const src = prop(name); if (!src) return false;
+      const m = inst(src, true); m.position.set(x, y, z); m.scaling.setAll(k); m.rotation.y = ry; m.freezeWorldMatrix(); if (r) colliders.push({ x, z, r }); return true;
+    };
+    box(34, 1.6, 18, lx, 0.8, lz + 2, stoneM); box(26, 1.8, 13, lx, 2.5, lz + 3, goldD);
+    for (let i = 0; i < 9; i++) cyl(4.2, 0.6, 0.75, lx - 12 + i * 3, 3.7, lz - 5.4, gold, 10);
+    box(27, 0.7, 2.4, lx, 6.1, lz - 5.4, goldD);
+    if (build('building_castle_yellow', lx, 3.4, lz + 4, 6.5, Math.PI)) {
+      for (const sx of [-1, 1]) { build('building_tower_B_yellow', lx + sx * 14.5, 1.6, lz + 3, 5.5, Math.PI); build('building_tower_A_yellow', lx + sx * 21, 0, lz + 2, 5, Math.PI, 2.6); build('flag_yellow', lx + sx * 9.5, 3.4, lz - 2.2, 4.5, Math.PI); }
+    } else {
+      box(17, 2.2, 9, lx, 4.5, lz + 4, gold);
+      for (const [w, y] of [[13, 6.6], [9, 8.4], [5, 10.2]]) { const r = MeshBuilder.CreateCylinder('roof', { height: 1.9, diameterTop: w * 0.55, diameterBottom: w, tessellation: 4 }, scene); r.rotation.y = Math.PI / 4; r.bakeCurrentTransformIntoVertices(); r.scaling.x = 1.5; r.position.set(lx, y, lz + 4); r.material = y > 8 ? gold : red; fix(r); }
+      cyl(3.4, 0, 1.3, lx, 12.8, lz + 4, gold, 8);
+      for (const sx of [-1, 1]) { cyl(9, 1.6, 2.4, lx + sx * 19, 4.5, lz + 2, goldD, 8); cyl(2.6, 0, 3, lx + sx * 19, 10.3, lz + 2, red, 8); colliders.push({ x: lx + sx * 19, z: lz + 2, r: 2.2 }); }
+    }
+    for (let i = -2; i <= 2; i++) colliders.push({ x: lx + i * 7, z: lz + 2, r: 8.6 });
+    zones.push({ x: lx, z: lz + 2, r: 26 }); shapes.push({ k: 'rect', x: lx, z: lz + 2, w: 34, h: 18, c: 'rgba(220,170,60,0.9)' });
+    if (!lowSpec) { const pl = new PointLight('lamp', new Vector3(lx, 7, lz - 9), scene); pl.diffuse = new Color3(1, 0.75, 0.35); pl.intensity = 1.3; pl.range = 30; lights.push(pl); }
+    // the city quarter along the road inside the gate: houses, a market, a barracks, a tavern, a well
+    ([['building_home_B_yellow', 13, -38, 4.6, 0.4, 2.2], ['building_home_A_yellow', 20, -30, 4.6, -0.5, 2.4], ['building_market_yellow', 14, -24, 4.4, 1.6, 2.6], ['building_tavern_yellow', -14, -36, 4.6, -0.3, 2.8],
+      ['building_barracks_yellow', -15, -5, 4.6, 1.2, 3.2], ['building_blacksmith_yellow', 15, 4, 4.4, -1.4, 2.8], ['building_home_B_yellow', -40, -30, 4.6, 2, 2.2], ['building_home_A_yellow', 42, 4, 4.6, 0.9, 2.4],
+      ['building_well_yellow', 9, -12, 4, 0, 1.4], ['building_home_B_yellow', 44, -22, 4.6, -1, 2.2]] as [string, number, number, number, number, number][])
+      .forEach(([n, x, z, k, ry, r]) => { if (free(x, z, r + 0.5) && build(n, x, 0, z, k, ry, r)) rects.push([x - r - 1, x + r + 1, z - r - 1, z + r + 1]); });
+    // Kumbhakarna's hall: a ring of pillars around his bed of stone
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; if (Math.abs(a - Math.PI * 1.5) < 0.4) continue; pillar(ex + Math.cos(a) * 11, ez + Math.sin(a) * 10, i % 3 ? 5.2 : 3.4); }
+    box(7, 0.9, 3.4, ex, 0.45, ez + 6.5, stoneM); colliders.push({ x: ex - 2, z: ez + 6.5, r: 1.8 }, { x: ex + 2, z: ez + 6.5, r: 1.8 });
+    rects.push([ex - 14, ex + 14, ez - 13, ez + 13]); shapes.push({ k: 'circle', x: ex, z: ez, w: 10.5, h: 0, c: 'rgba(110,80,50,0.7)' });
+    brazier(ex + 6, ez - 6, false); brazier(ex - 6, ez - 6, false);
+    // the Ashoka grove where Sita is held: flowering trees in a ring, a stone seat, a low fence
+    const gx = 30, gz = -14, bloom = cm(0.95, 0.3, 0.12, 0.1), bloom2 = cm(1, 0.55, 0.15, 0.1);
+    flat(15, 15, gx, gz, cm(0.1, 0.17, 0.08), 0.035); rects.push([gx - 9, gx + 9, gz - 9, gz + 9]);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + 0.2; if (Math.abs(a - Math.PI) < 0.45) continue;
+      const x = gx + Math.cos(a) * 6.6, z = gz + Math.sin(a) * 6.6; cyl(3, 0.3, 0.5, x, 1.5, z, woodM, 7); colliders.push({ x, z, r: 0.5 });
+      for (let k = 0; k < 3; k++) { const b = MeshBuilder.CreateIcoSphere('bloom', { radius: rand(1, 1.5), subdivisions: 1, flat: true }, scene); b.position.set(x + rand(-0.7, 0.7), 3.2 + k * 0.6, z + rand(-0.7, 0.7)); b.scaling.y = 0.7; b.material = k === 1 ? bloom2 : bloom; fix(b, false); }
+    }
+    box(2.6, 0.6, 1, gx + 2.4, 0.3, gz, stoneM); colliders.push({ x: gx + 2.4, z: gz, r: 1 });
+    brazier(gx - 3, gz + 4, false); brazier(gx - 3, gz - 4, false);
+    shapes.push({ k: 'circle', x: gx, z: gz, w: 7, h: 0, c: 'rgba(200,90,50,0.7)' });
+    // the landing ground of the Dandu Monara: scorched earth, a ramp and guide posts
+    const mx = -34, mz = 16;
+    cyl(0.06, 15, 15, mx, 0.05, mz, cm(0.1, 0.08, 0.07), 24, false); cyl(0.07, 9, 9, mx, 0.06, mz, cm(0.2, 0.12, 0.08), 20, false);
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; const x = mx + Math.cos(a) * 8.4, z = mz + Math.sin(a) * 8.4; cyl(2.6, 0.2, 0.3, x, 1.3, z, woodM, 6); cyl(0.4, 0.5, 0.5, x, 2.8, z, teal, 8, false); colliders.push({ x, z, r: 0.4 }); }
+    box(5, 0.3, 2.2, mx + 4.5, 0.5, mz - 5, woodM, 0.6); rects.push([mx - 10, mx + 10, mz - 10, mz + 10]);
+    shapes.push({ k: 'circle', x: mx, z: mz, w: 7.5, h: 0, c: 'rgba(60,160,150,0.6)' });
+    // the hermitage of Panchavati, deep in the western forest: a thatched hut, a fire, and the line Lakshmana drew
+    const hx = -36, hz = -204; rects.push([hx - 7, hx + 7, hz - 7, hz + 7]);
+    flat(11, 11, hx, hz, cm(0.24, 0.2, 0.13), 0.035); box(4.4, 2.4, 3.6, hx, 1.2, hz + 2.6, woodM); colliders.push({ x: hx, z: hz + 2.6, r: 2.6 });
+    { const r = MeshBuilder.CreateCylinder('roof', { height: 2.2, diameterTop: 0, diameterBottom: 7, tessellation: 4 }, scene); r.rotation.y = Math.PI / 4; r.position.set(hx, 3.5, hz + 2.6); r.material = cm(0.5, 0.4, 0.18); fix(r); }
+    cyl(0.05, 6.4, 6.4, hx, 0.06, hz - 0.6, cm(0.9, 0.85, 0.7, 0.25), 28, false); cyl(0.06, 5.9, 5.9, hx, 0.065, hz - 0.6, cm(0.24, 0.2, 0.13), 28, false);
+    brazier(hx + 3.4, hz - 1, false); shapes.push({ k: 'circle', x: hx, z: hz, w: 5, h: 0, c: 'rgba(200,180,120,0.7)' });
+    ruins();
+
   }
 
   /* ---- the long road south: haven, King's Road, vault, river, marsh, waystation ---- */
   const east = region.id === 'polonnaruwa' || region.id === 'galle' ? 36 : BOUND - 3; // those two have the sea on their eastern side
   const roadM = texMat(pave(2, 62), new Color3(0.95, 0.92, 0.85), 0.15);
-  flat(8, 256, 0, -176, roadM); shapes.push({ k: 'rect', x: 0, z: -176, w: 8, h: 256, c: 'rgba(160,150,125,0.5)' });
+  { // the road is a ribbon laid along the chapter's own line, as wide across the bends as on the straight
+    const pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [], z0 = -304, z1 = -48, n = (z1 - z0) / 2;
+    for (let i = 0; i <= n; i++) {
+      const z = z0 + i * 2, x = cx(z), slope = (cx(z + 0.5) - cx(z - 0.5)), hw = 4 * Math.sqrt(1 + slope * slope);
+      pos.push(x - hw, 0.03, z, x + hw, 0.03, z); uv.push(0, i / n, 1, i / n); nor.push(0, 1, 0, 0, 1, 0);
+      if (i < n) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    const road = new Mesh('road', scene), vd = new VertexData(); vd.positions = pos; vd.uvs = uv; vd.normals = nor; vd.indices = idx; vd.applyToMesh(road);
+    roadM.backFaceCulling = false; road.material = roadM; fix(road, false, true);
+    for (let z = z0 + 4; z < z1; z += 8) shapes.push({ k: 'rect', x: cx(z), z, w: 8, h: 8.6, c: 'rgba(160,150,125,0.5)' });
+  }
   const houseM = region.id === 'galle' ? whiteM : brickM, thatch = cm(0.42, 0.26, 0.14);
 
   // the haven: a walled village where the chapter begins, with its market stall and its stable
@@ -366,8 +466,8 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
   box(11.8, 0.5, 0.7, 0, 3.9, -258, woodM, 0, false);
 
   // the King's Road: wayside fires, fallen walls, the standing stones
-  brazier(5.4, -240, false); brazier(-5.4, -214, false); brazier(5.4, -188, false);
-  ([[-22, -238, 8, 0.4, 1.6], [28, -216, 10, 1.3, 2], [-12, -198, 7, -0.6, 1.4], [30, -184, 9, 0.2, 1.8], [-48, -206, 9, 1.1, 1.7]] as number[][]).forEach(([x, z, l, r, h]) => wall(x, z, l, r, h));
+  brazier(cx(-240) + 5.6, -240, false); brazier(cx(-214) - 5.6, -214, false); brazier(cx(-188) + 5.6, -188, false);
+  ([[-22, -238, 8, 0.4, 1.6], [28, -216, 10, 1.3, 2], [-12, -198, 7, -0.6, 1.4], [30, -184, 9, 0.2, 1.8], [-48, -206, 9, 1.1, 1.7]] as number[][]).forEach(([x, z, l, r, h]) => { const c = cx(z), gap = l / 2 + 6; wall(Math.abs(x - c) < gap ? c + (x < c ? -gap : gap) : x, z, l, r, h); }); // a wall the road would run through stands beside it instead
   zones.push({ x: HORSE_POS.x, z: HORSE_POS.z, r: 7 });
   for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2 + 0.4; if (i === 5) continue; pillar(HORSE_POS.x + Math.cos(a) * 5.5, HORSE_POS.z + Math.sin(a) * 5.5, rand(2.2, 3.6), rand(-0.12, 0.12)); }
 
@@ -381,18 +481,32 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
   box(3.2, 1, 1.6, vx - 8, 0.5, vz, stoneM); colliders.push({ x: vx - 8, z: vz, r: 1.5 });
   brazier(vx + 9, vz + 4.5, false); brazier(vx + 9, vz - 4.5, false); brazier(vx - 8, vz + 7, false); brazier(vx - 8, vz - 7, false);
   shapes.push({ k: 'rect', x: vx, z: vz, w: 22, h: 22, c: 'rgba(70,70,95,0.85)' });
+  // the vault's furnishings: a hoard by the altar, stores along the walls, banners and torches
+  const solid = (name: string, x: number, z: number, r: number, ry = rand(0, 6), s = 1) => { if (put(name, x, 0, z, ry, s)) colliders.push({ x, z, r }); };
+  put('chest_gold', vx - 8, 1.17, vz, Math.PI / 2, 1.1); put('coin_stack_large', vx - 8, 1, vz + 1.1, 0.4); put('coin_stack_large', vx - 8.3, 1, vz - 1.05, 2);
+  solid('barrel_large', vx - 9, vz + 9, 1); solid('barrel_small_stack', vx - 7.2, vz + 9.2, 1); solid('crates_stacked', vx + 8.6, vz + 9, 1.2); solid('box_large', vx + 6.6, vz + 9.3, 0.9);
+  solid('crates_stacked', vx - 9, vz - 9, 1.2); solid('keg', vx - 7, vz - 9.3, 0.9); solid('barrel_large', vx + 8.8, vz - 9, 1); solid('table_medium_broken', vx + 5.5, vz - 8.6, 1.3, 0.2);
+  solid('rubble_half', vx + 1, vz + 9.2, 1.6, 0); solid('sword_shield_gold', vx - 9.9, vz + 3.2, 0.5, Math.PI / 2);
+  for (const dz of [-6, 6]) put('banner_patternA_red', vx - 10.25, 0.6, vz + dz, Math.PI / 2, 1.2, 1.2, 1.2, false);
+  for (const dz of [-3.2, 3.2]) put('banner_shield_yellow', vx - 10.25, 0.9, vz + dz, Math.PI / 2, 1.1, 1.1, 1.1, false);
+  for (const dx of [-6, 0, 6]) { put('torch_mounted', vx + dx, 2.3, vz + 10.25, Math.PI, 1.3, 1.3, 1.3, false); put('torch_mounted', vx + dx, 2.3, vz - 10.25, 0, 1.3, 1.3, 1.3, false); }
+  // stores at the market stall, the stable and the waystation
+  solid('crates_stacked', VENDOR_POS.x + 3.4, VENDOR_POS.z - 1.2, 1.1); solid('barrel_large', VENDOR_POS.x + 3.2, VENDOR_POS.z + 1.4, 0.9, 0, 0.8); solid('box_large', VENDOR_POS.x - 2.6, VENDOR_POS.z - 2.4, 0.8);
+  solid('keg', STABLE_POS.x - 3, STABLE_POS.z - 1.5, 0.8); solid('barrel_small_stack', STABLE_POS.x - 3.2, STABLE_POS.z + 1, 0.9);
+  solid('barrel_large', WAY_POS.x + 6.6, WAY_POS.z + 3.2, 0.9, 0, 0.8); solid('box_stacked', WAY_POS.x + 4.2, WAY_POS.z - 4.4, 1);
 
   // the river, and the one bridge over it
-  const rz = -166;
+  const rz = BRIDGE_Z;
   flat(124, 6, 0, rz, waterMat(0.05, 0.16, 0.2), 0.07); rects.push([-70, 70, rz - 5, rz + 5]);
-  box(9, 0.5, 8.6, 0, 0.2, rz, woodM, 0, false);
-  for (const sx of [-1, 1]) { box(0.3, 1, 8.6, sx * 4.4, 0.95, rz, woodM); for (let dz = -3.6; dz <= 3.6; dz += 1.2) colliders.push({ x: sx * 4.7, z: rz + dz, r: 0.45 }); }
-  for (let x = 8.2; x <= 62; x += 3.4) colliders.push({ x, z: rz, r: 2.9 }, { x: -x, z: rz, r: 2.9 });
-  shapes.push({ k: 'rect', x: 0, z: rz, w: 124, h: 6, c: 'rgba(40,110,140,0.8)' }, { k: 'rect', x: 0, z: rz, w: 9, h: 8, c: 'rgba(120,90,60,0.9)' });
+  const bx = cx(rz); // the bridge stands where this chapter's road meets the river
+  box(9, 0.5, 8.6, bx, 0.2, rz, woodM, 0, false);
+  for (const sx of [-1, 1]) { box(0.3, 1, 8.6, bx + sx * 4.4, 0.95, rz, woodM); for (let dz = -3.6; dz <= 3.6; dz += 1.2) colliders.push({ x: bx + sx * 4.7, z: rz + dz, r: 0.45 }); }
+  for (let x = 8.2; x <= 76; x += 3.4) colliders.push({ x: bx + x, z: rz, r: 2.9 }, { x: bx - x, z: rz, r: 2.9 });
+  shapes.push({ k: 'rect', x: 0, z: rz, w: 124, h: 6, c: 'rgba(40,110,140,0.8)' }, { k: 'rect', x: bx, z: rz, w: 9, h: 8, c: 'rgba(120,90,60,0.9)' });
 
   // the marsh: black pools and dead trees (the west of this stretch is desert)
   ([[-24, -146, 5], [20, -126, 6], [-36, -104, 4.5], [32, -96, 5], [-12, -110, 3.5], [15, -152, 3.5], [44, -140, 5], [-46, -134, 4]] as number[][]).forEach(([x, z, r]) => {
-    if (x > east - r || inZone(DESERT, x, z, r + 2)) return;
+    if (x > east - r || inZone(DESERT, x, z, r + 2) || Math.abs(x - cx(z)) < r + 5.5) return; // no pool where this chapter's road runs
     disc(r, x, z, waterMat(0.07, 0.13, 0.1), 0.06); colliders.push({ x, z, r: r * 0.82 }); zones.push({ x, z, r: r + 1.5 }); shapes.push({ k: 'circle', x, z, w: r, h: 0, c: 'rgba(40,90,90,0.8)' });
   });
   const dead = proto(MeshBuilder.CreateCylinder('dead', { height: 1, diameterTop: 0.12, diameterBottom: 0.6, tessellation: 6 }, scene), cm(0.16, 0.14, 0.13));
@@ -423,7 +537,8 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
   }
   const duneBase = proto(MeshBuilder.CreateSphere('dune', { diameter: 2, segments: 10 }, scene), sandM);
   duneBase.scaling.y = 0.1; duneBase.bakeCurrentTransformIntoVertices(); duneBase.createNormals(true); // a low mound with true normals, so it is lit like the sand around it
-  const dune = (x: number, z: number, r: number, h: number) => { const d = inst(duneBase, false); d.position.set(x, -0.05, z); d.scaling.set(r, h * 10, r * rand(0.5, 0.8)); d.rotation.y = rand(-0.5, 0.5); d.freezeWorldMatrix(); };
+  /** A dune is the cap of a sunken ball, so it meets the sand at a soft angle (a steep edge draws a dark crease). */
+  const dune = (x: number, z: number, r: number, h: number) => { const d = inst(duneBase, false); d.position.set(x, -h * 12, z); d.scaling.set(r * 1.25, h * 20, r * 1.25 * rand(0.5, 0.8)); d.rotation.y = rand(-0.5, 0.5); d.freezeWorldMatrix(); };
   for (let i = 0; i < 40; i++) dune(rand(-BOUND + 4, dx1 - 4), rand(dz0 + 4, dz1 - 4), rand(2, 4.5), rand(0.16, 0.3)); // ripples underfoot
   for (let i = 0; i < 22; i++) dune(-BOUND - rand(8, 60), rand(dz0 - 4, dz1 + 4), rand(9, 20), rand(2.5, 6)); // the great dunes beyond the edge of the map
   const scrubBase = proto(MeshBuilder.CreateIcoSphere('scrub', { radius: 1, subdivisions: 1, flat: true }, scene), cm(0.3, 0.3, 0.14));
@@ -437,10 +552,12 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
 
   // the Whispering Jungle: trees shoulder to shoulder, ferns between them, and rain that never stops
   const jz0 = JUNGLE.from, jz1 = JUNGLE.to, jx1 = JUNGLE.x1!;
-  for (let i = 0; i < (lowSpec ? 60 : 110); i++) { const x = rand(-BOUND + 3, jx1 - 1), z = rand(jz0 + 2, jz1 - 2); if (free(x, z, 3.2)) tree(x, z, rand(0.9, 1.45), true); }
+  for (let i = 0; i < (lowSpec ? 130 : 300); i++) { const x = rand(-BOUND + 3, jx1 - 1), z = rand(jz0 + 2, jz1 - 2); if (free(x, z, 2.1)) tree(x, z, rand(0.9, 1.45), true); }
   const fernBase = proto(MeshBuilder.CreateIcoSphere('fern', { radius: 1, subdivisions: 1, flat: true }, scene), cm(0.1, 0.3, 0.12));
   for (let i = 0; i < (lowSpec ? 50 : 110); i++) {
     const x = rand(-BOUND + 2, jx1), z = rand(jz0 + 1, jz1 - 1); if (!free(x, z, 0.8)) continue;
+    const bush = pick(NATURE.bushes);
+    if (bush) { const b = inst(bush, false), k = rand(0.9, 1.7); b.position.set(x, 0, z); b.scaling.setAll(k); b.rotation.y = rand(0, 6); b.freezeWorldMatrix(); continue; }
     const s = rand(0.5, 1.2), f = inst(fernBase, false); f.position.set(x, s * 0.25, z); f.scaling.set(s, s * 0.5, s); f.rotation.y = rand(0, 6); f.freezeWorldMatrix();
   }
   shapes.unshift({ k: 'rect', x: (jx1 - BOUND) / 2, z: (jz0 + jz1) / 2, w: jx1 + BOUND, h: jz1 - jz0, c: 'rgba(28,84,44,0.6)' });
@@ -498,7 +615,7 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
   // the map is cut into bands along the road; big things (ground, water, road, hills) are always shown
   const bands = new Map<number, typeof meshes>();
   for (const m of meshes) {
-    if (!m.isEnabled() || (m as Mesh).thinInstanceCount) continue;
+    if (!m.isEnabled() || (m as Mesh).thinInstanceCount || m.metadata?.fly) continue;
     // a frozen mesh does not refresh its own bounds, so they are refreshed here before they are read
     m.computeWorldMatrix(true); m.getBoundingInfo().update(m.getWorldMatrix()); const bb = m.getBoundingInfo().boundingBox;
     if (Math.max(bb.extendSizeWorld.x, bb.extendSizeWorld.z) > 22) continue;
@@ -518,6 +635,7 @@ export function buildWorld(scene: Scene, lowSpec: boolean, region: RegionDef, fl
     },
     colliders, shadow, sun, hemi, lights, shapes,
     dispose() {
+      for (const h of hooks) h();
       for (const p of pss) p.dispose(false);
       if (shadow) shadow.dispose();
       for (const m of meshes) if (!m.isDisposed()) m.dispose(false, false);

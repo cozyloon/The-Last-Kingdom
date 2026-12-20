@@ -47,9 +47,23 @@ Put that on any Node host (Render, Railway, Fly.io, a VPS). Players open the hos
 | III | Polonnaruwa, the Empire of Kings | 1153–1186 CE, reign of Parakramabahu I |
 | IV | Kandy, the Last Kingdom | 1594 CE, the hill kingdom defies Portugal at Danture |
 | V | Galle, the Colonial Coast | 1640 CE, the Dutch take the fort from Portugal |
+| VI | Lankapura, the Tale of Ravana | Legend: the Ramayana, told from Lanka's side |
+
+Chapter VI is played as Ravana: board the Dandu Monara (Z) and fly to the forest stronghold of Panchavati, break its guard, carry Sita back to the Ashoka grove, then defend Lankapura against Hanuman, the Vanara host, Lakshmana and Rama. The last battle is played as Rama, with Hanuman fighting beside you.
 
 Each chapter: slay ten of the dead, kill the elite, kill the boss, then step through the gate on the road.
 Unlocked chapters can be revisited from the bag (I). The supernatural story is fiction set against these periods.
+
+## Story, cutscenes, music and enemies
+
+- **Cutscenes:** every objective opens with its own comic panels, drawn from the game at the place the objective sends you (`src/game/cuts.ts`, English and Sinhala). Skip with Esc.
+- **Music:** the score is synthesised and changes with the scene: haven, open road, jungle, desert, dungeon, flight on the Dandu Monara, told story, battle, champion and boss each have their own instruments and tempo, in the chapter's own key and mode.
+- **Enemies:** each kind fights in its own way (`Trait` in `src/game/data.ts`): some blink behind you, fade out of reach, block with a shield, heal on a hit, kite, snipe, fire salvos, lob stones, flank, strike and fall back, heal their fellows, or burst when they die. Leaps and large red warning pools belong to bosses and champions only; common enemies' small warnings are amber.
+- **Custom GLSL shaders:** ground decals for attack warnings, objective markers and boss shockwaves (`src/game/decal.ts`); rippling, lit water, drifting ground mist that thickens with weather and place, and fire around bosses and champions that flares when they are enraged (`src/game/shaders.ts`).
+- **Roads:** every chapter's road winds its own way between the Haven and the waystation (`src/game/road.ts`); the bridge, roadside scenery, the first clue and the opening fight follow it.
+- **Chests:** up to nine treasure chests stand at random places on each visit to a map (T to open); three kinds of spot hold royal chests with better loot.
+- **Idle enemies:** packs patrol, pace or drift around their posts until they notice you.
+- **Opening:** a new game begins with a comic cutscene about the Seal and the Watch before Chapter I's own prologue.
 
 ## Story
 
@@ -108,7 +122,7 @@ Warrior, Ranger, Mystic and Giant Slayer, each with six skills. Pick a class, na
 
 | | Desktop | Mobile |
 |---|---|---|
-| Move | WASD / arrows | left stick |
+| Move | WASD / arrows | thumb stick (nipple.js): touch anywhere in the lower-left of the screen |
 | Attack | hold left mouse (aims at cursor) | large button (auto-aim) |
 | Skills | Q, E, R, F | round buttons |
 | Talk, examine, next line | T or Enter (Esc closes) | tap the prompt or the text box |
@@ -133,7 +147,13 @@ Warrior, Ranger, Mystic and Giant Slayer, each with six skills. Pick a class, na
 
 ## Asset credits
 
-Both packs are CC0 1.0 (public domain); the licence texts sit next to the files.
+All packs are CC0 1.0 (public domain); the licence texts sit next to the files.
 
 - Characters: **KayKit Adventurers** and **KayKit Skeletons** by Kay Lousberg (kaylousberg.com) – `public/assets/models`
+- Enemy weapons and shields: from **KayKit Skeletons** – `public/assets/weapons`
+- Walls, pillars, chests, barrels, crates and banners: **KayKit Dungeon Remastered** by Kay Lousberg – `public/assets/props`
+- Trees, bushes and rocks: **KayKit Forest Nature Pack** (free tier) by Kay Lousberg – `public/assets/nature`
+- Lankapura's palace, towers and town: **KayKit Medieval Hexagon Pack** by Kay Lousberg – `public/assets/medieval`
+
+The touch thumb stick is [nipple.js](https://github.com/yoannmoinet/nipplejs) (MIT). On phones held upright the game shows a rotate-your-phone screen; on Android, pressing Play also goes full screen and holds landscape.
 - Sound effects: **RPG Sound Pack** by artisticdude (opengameart.org) – `public/assets/sfx`

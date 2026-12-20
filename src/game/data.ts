@@ -180,10 +180,21 @@ export function customLook(cu: Custom): Look {
 
 /* ---------- enemies ---------- */
 export type Special = 'slam' | 'pounce' | 'nova' | 'volley' | 'barrage' | 'charge';
+/**
+ * What sets one kind of enemy apart in a fight. frenzy: faster as it dies · blink: steps behind you · kite: keeps its distance ·
+ * stone: hard skin, cannot be pushed · phase: fades out of reach · lob: stones dropped where you stand · shield: turns blows aside ·
+ * leech: heals on a hit · fan: three bolts · lunge: a sudden rush · wail: a scream around itself instead of a blow ·
+ * snipe: one slow, long, heavy shot · bomb: a thrown keg · burst: bursts when it dies · salvo: three quick shots ·
+ * ambush: fast and deadly on its first strike · poison: a lingering cloud · skirmish: strikes and falls back · rain: arrows from the sky ·
+ * brute: a slow blow that hits everyone near · heal: mends its fellows · rally: stronger in a pack · flank: circles round you between blows ·
+ * boulder: one great rock · quake: strikes the ground · regen: heals when left alone.
+ */
+export type Trait = 'frenzy' | 'blink' | 'kite' | 'stone' | 'phase' | 'lob' | 'shield' | 'leech' | 'fan' | 'lunge' | 'wail' | 'snipe' | 'bomb' | 'burst' | 'salvo'
+  | 'ambush' | 'poison' | 'skirmish' | 'rain' | 'brute' | 'heal' | 'rally' | 'flank' | 'boulder' | 'quake' | 'regen';
 export interface EnemyDef {
   name: string; hp: number; dmg: number; speed: number; range: number; ranged?: boolean;
   aggro: number; windup: number; atkCd: number; xp: number; scale: number; look: Look;
-  elite?: boolean; boss?: boolean; specials?: Special[]; summon?: string;
+  elite?: boolean; boss?: boolean; specials?: Special[]; summon?: string; trait?: Trait;
 }
 const melee = (name: string, look: Look): EnemyDef => ({ name, hp: 42, dmg: 8, speed: 3.3, range: 1.9, aggro: 13, windup: 0.5, atkCd: 1.3, xp: 12, scale: 1, look: { weapon: 'sword', model: 'Skeleton_Warrior', show: ['*'], ...look } });
 const ghost = (name: string, look: Look): EnemyDef => ({ name, hp: 24, dmg: 6, speed: 5.4, range: 1.6, aggro: 15, windup: 0.35, atkCd: 1.0, xp: 8, scale: 0.85, look: { weapon: 'none', ghost: true, model: 'Skeleton_Minion', show: ['*'], ...look } });
@@ -193,10 +204,10 @@ const boss = (name: string, specials: Special[], summon: string, look: Look, sca
 
 export const ENEMIES: Record<string, EnemyDef> = {
   // the wilds between haven and city, in every age
-  stalker: { ...melee('Jungle Stalker', { model: 'Skeleton_Rogue', skin: c(0.3, 0.42, 0.24), cloth: c(0.16, 0.26, 0.12), metal: c(0.3, 0.3, 0.2), eyes: c(0.8, 1, 0.3) }), hp: 26, dmg: 7, speed: 5.9, windup: 0.32, atkCd: 0.9, xp: 10, scale: 0.85, specials: ['pounce'] },
-  hunter: { ...ranged('Jungle Hunter', { skin: c(0.34, 0.44, 0.26), cloth: c(0.12, 0.3, 0.14), metal: c(0.3, 0.34, 0.2), eyes: c(0.6, 1, 0.3) }), hp: 28, dmg: 9, speed: 3.4, xp: 15 },
-  raider: { ...melee('Sand Raider', { model: 'Skeleton_Rogue', skin: c(0.78, 0.66, 0.46), cloth: c(0.62, 0.44, 0.24), metal: c(0.7, 0.6, 0.4), eyes: c(1, 0.75, 0.3) }), hp: 38, dmg: 9, speed: 4.6, windup: 0.4, atkCd: 1.1, xp: 14, specials: ['charge'] },
-  dunearcher: { ...ranged('Dune Archer', { skin: c(0.8, 0.7, 0.5), cloth: c(0.5, 0.36, 0.2), metal: c(0.7, 0.6, 0.4), eyes: c(1, 0.8, 0.4) }), hp: 30, dmg: 10, xp: 16, specials: ['volley'] },
+  stalker: { ...melee('Jungle Stalker', { model: 'Rogue_Hooded', show: ['Knife', 'Knife_Offhand', 'Rogue_Cape'], skin: c(0.3, 0.42, 0.24), cloth: c(0.16, 0.26, 0.12), metal: c(0.3, 0.3, 0.2), eyes: c(0.8, 1, 0.3) }), hp: 26, dmg: 7, speed: 5.9, windup: 0.32, atkCd: 0.9, xp: 10, scale: 0.85, specials: ['pounce'] },
+  hunter: { ...ranged('Jungle Hunter', { model: 'Rogue_Hooded', show: ['2H_Crossbow', 'Rogue_Cape'], skin: c(0.34, 0.44, 0.26), cloth: c(0.12, 0.3, 0.14), metal: c(0.3, 0.34, 0.2), eyes: c(0.6, 1, 0.3) }), hp: 28, dmg: 9, speed: 3.4, xp: 15 },
+  raider: { ...melee('Sand Raider', { model: 'Rogue_Hooded', show: ['Knife', 'Knife_Offhand', 'Rogue_Cape'], skin: c(0.78, 0.66, 0.46), cloth: c(0.62, 0.44, 0.24), metal: c(0.7, 0.6, 0.4), eyes: c(1, 0.75, 0.3) }), hp: 38, dmg: 9, speed: 4.6, windup: 0.4, atkCd: 1.1, xp: 14, specials: ['charge'] },
+  dunearcher: { ...ranged('Dune Archer', { model: 'Rogue_Hooded', show: ['2H_Crossbow', 'Rogue_Cape'], skin: c(0.8, 0.7, 0.5), cloth: c(0.5, 0.36, 0.2), metal: c(0.7, 0.6, 0.4), eyes: c(1, 0.8, 0.4) }), hp: 30, dmg: 10, xp: 16, specials: ['volley'] },
   brute: { ...melee('Grave Brute', { skin: c(0.46, 0.36, 0.3), cloth: c(0.3, 0.1, 0.08), metal: c(0.32, 0.3, 0.3), torso: c(0.3, 0.26, 0.24), eyes: c(1, 0.4, 0.1), weapon: 'club', helm: true }), hp: 135, dmg: 15, speed: 2.5, range: 2.4, windup: 0.75, atkCd: 1.7, xp: 36, scale: 1.4, specials: ['slam'] },
   shaman: { ...ranged('Bone Shaman', { model: 'Skeleton_Mage', weapon: 'staff', skin: c(0.6, 0.5, 0.7), cloth: c(0.3, 0.12, 0.4), metal: c(0.6, 0.4, 0.8), eyes: c(0.9, 0.5, 1) }), hp: 40, dmg: 11, xp: 22, specials: ['volley'] },
   champion: { ...elite('The Vault Warden', ['charge', 'nova'], { skin: c(0.4, 0.42, 0.5), cloth: c(0.12, 0.12, 0.3), metal: c(0.5, 0.55, 0.8), torso: c(0.25, 0.27, 0.45), eyes: c(0.5, 0.7, 1) }), hp: 300, xp: 110 },
@@ -229,8 +240,19 @@ export const ENEMIES: Record<string, EnemyDef> = {
   drowned: ghost('Drowned Sailor', { skin: c(0.3, 0.6, 0.6), cloth: c(0.1, 0.3, 0.35), metal: c(0.1, 0.3, 0.35), eyes: c(0.7, 1, 1) }),
   marine: ranged('Company Musketeer', { skin: c(0.75, 0.6, 0.52), cloth: c(0.12, 0.2, 0.5), metal: c(0.75, 0.75, 0.78), torso: c(0.15, 0.22, 0.55), eyes: c(0.6, 0.9, 1), helm: true }),
   fortcaptain: elite('Captain of the Black Bastion', ['volley', 'charge'], { skin: c(0.7, 0.56, 0.5), cloth: c(0.1, 0.1, 0.14), metal: c(0.7, 0.7, 0.75), torso: c(0.2, 0.2, 0.26), eyes: c(0.3, 1, 0.8) }),
+  // the legend, seen from Lanka: Rama's host of the forest, and Ravana's own guard for the scene played as Rama
+  vanara: { ...melee('Vanara Warrior', { model: 'Barbarian', show: ['1H_Axe'], weapon: 'sword', skin: c(0.6, 0.42, 0.24), cloth: c(0.4, 0.26, 0.12), metal: c(0.5, 0.4, 0.25), torso: c(0.62, 0.44, 0.24), eyes: c(1, 0.85, 0.4) }), hp: 58, dmg: 12, speed: 3.9, xp: 20 },
+  vanarascout: { ...melee('Vanara Leaper', { model: 'Rogue_Hooded', show: ['Knife', 'Knife_Offhand'], skin: c(0.55, 0.4, 0.22), cloth: c(0.3, 0.22, 0.1), metal: c(0.5, 0.4, 0.25), torso: c(0.5, 0.36, 0.18), eyes: c(1, 0.9, 0.5) }), hp: 36, dmg: 10, speed: 6.2, windup: 0.3, atkCd: 0.9, xp: 16, scale: 0.9, specials: ['pounce'] },
+  vanaraslinger: { ...ranged('Vanara Rock-Thrower', { model: 'Rogue_Hooded', show: ['Throwable', 'Rogue_Cape'], skin: c(0.6, 0.45, 0.26), cloth: c(0.36, 0.3, 0.14), metal: c(0.5, 0.4, 0.25), torso: c(0.56, 0.42, 0.22), eyes: c(1, 0.85, 0.4) }), hp: 40, dmg: 13, xp: 22, specials: ['volley'] },
+  ramaguard: { ...elite('Guardian of Panchavati', ['charge', 'slam'], { model: 'Knight', show: ['1H_Sword', 'Round_Shield', 'Knight_Helmet', 'Knight_Cape'], skin: c(0.7, 0.55, 0.4), cloth: c(0.2, 0.35, 0.7), metal: c(0.8, 0.8, 0.85), torso: c(0.35, 0.5, 0.9), eyes: c(1, 1, 0.8) }), hp: 420, xp: 180 },
+  hanuman: { ...elite('Hanuman, Son of the Wind', ['pounce', 'nova', 'slam'], { model: 'Barbarian', show: ['Barbarian_Cape'], weapon: 'none', shield: false, skin: c(0.95, 0.55, 0.2), cloth: c(0.7, 0.3, 0.08), metal: c(0.9, 0.7, 0.3), torso: c(1, 0.6, 0.22), eyes: c(1, 0.9, 0.4) }), hp: 560, dmg: 21, speed: 5.4, range: 2.6, windup: 0.4, atkCd: 1.1, xp: 220, scale: 1.7 },
+  lakshmana: { ...elite('Lakshmana, the Unsleeping', ['volley', 'charge'], { model: 'Rogue', show: ['2H_Crossbow', 'Rogue_Cape'], weapon: 'bow', shield: false, skin: c(0.9, 0.75, 0.45), cloth: c(0.7, 0.55, 0.2), metal: c(0.9, 0.75, 0.35), torso: c(1, 0.82, 0.45), eyes: c(1, 0.95, 0.7) }), hp: 520, dmg: 22, speed: 4.2, range: 10, ranged: true, windup: 0.5, atkCd: 1.4, xp: 240, scale: 1.45 },
+  rama: { ...boss('Rama, Prince of Ayodhya', ['volley', 'barrage', 'pounce', 'nova'], 'vanara', { skin: c(0.35, 0.5, 0.85), cloth: c(0.9, 0.7, 0.2), metal: c(0.95, 0.8, 0.35), torso: c(0.4, 0.6, 1), eyes: c(1, 1, 0.8), weapon: 'bow', cape: true, model: 'Rogue', show: ['2H_Crossbow', 'Rogue_Cape'] }, 2.1), hp: 2400, dmg: 30, speed: 3.4, range: 11, ranged: true, xp: 1200 },
+  rakshasa: { ...melee('Rakshasa Guard', { model: 'Barbarian', show: ['1H_Axe', 'Barbarian_Round_Shield', 'Barbarian_Hat'], weapon: 'sword', skin: c(0.5, 0.2, 0.2), cloth: c(0.35, 0.08, 0.08), metal: c(0.8, 0.6, 0.25), torso: c(0.6, 0.22, 0.2), eyes: c(1, 0.5, 0.1) }), hp: 60, dmg: 12, xp: 20 },
+  ravana: { ...boss('Ravana, Ten-Crowned King of Lanka', ['charge', 'barrage', 'nova', 'slam'], 'rakshasa', { skin: c(0.6, 0.3, 0.2), cloth: c(0.6, 0.08, 0.06), metal: c(1, 0.8, 0.3), torso: c(0.95, 0.72, 0.25), eyes: c(1, 0.2, 0.05), weapon: 'sword', shield: true, cape: true, model: 'Knight', show: ['2H_Sword', 'Knight_Helmet', 'Knight_Cape'] }, 2.5), hp: 2400, dmg: 32, xp: 1200 },
   admiral: boss('The Admiral of the Black Tide', ['barrage', 'volley'], 'drowned', { skin: c(0.5, 0.6, 0.58), cloth: c(0.06, 0.08, 0.14), metal: c(0.85, 0.75, 0.4), torso: c(0.1, 0.13, 0.22), eyes: c(0.2, 1, 0.8), weapon: 'sword', cape: true, model: 'Rogue', show: ['Knife', 'Knife_Offhand', 'Rogue_Cape'] }, 2.2),
 };
+for (const [k, t] of Object.entries({ cursed: 'frenzy', preta: 'blink', archer: 'kite', sentinel: 'stone', wraith: 'phase', slinger: 'lob', revenant: 'shield', marsh: 'leech', naga: 'fan', guard: 'lunge', hillspirit: 'wail', marksman: 'snipe', smuggler: 'bomb', drowned: 'burst', marine: 'salvo', stalker: 'ambush', hunter: 'poison', raider: 'skirmish', dunearcher: 'rain', brute: 'brute', shaman: 'heal', vanara: 'rally', vanarascout: 'flank', vanaraslinger: 'boulder', ramaguard: 'shield', hanuman: 'regen', rakshasa: 'quake' } as Record<string, Trait>)) ENEMIES[k].trait = t;
 
 /* ---------- regions: one chapter per era of the island's history ---------- */
 export interface RegionDef {
@@ -284,6 +306,14 @@ export const REGIONS: RegionDef[] = [
     kinds: ['smuggler', 'drowned', 'marine'], elite: 'fortcaptain', boss: 'admiral',
     music: { root: 123.47, scale: S_MINOR, step: 0.26 },
   },
+  {
+    id: 'lanka', name: 'Lankapura', title: 'The Tale of Ravana', era: 'Before the chronicles · The legend of the Ramayana',
+    intro: 'You are Ravana, ten-crowned king of Lanka, master of the flying Dandu Monara. An army of the forest is coming for your island.',
+    sky: [0.2, 0.1, 0.08], fog: 0.009, hemi: [0.9, 0.62, 0.45], hemiI: 1.0, sun: [1, 0.55, 0.25], sunI: 2.0,
+    grass: ['#4a5a2c', '#5f6e34', '#374422', '#746a3a', '#44482a', '#86904c'], leaf: [[0.14, 0.36, 0.14], [0.2, 0.42, 0.12]], trees: 44, palms: true,
+    kinds: ['vanara', 'vanarascout', 'vanaraslinger'], elite: 'hanuman', boss: 'rama',
+    music: { root: 110, scale: S_BHAIRAV, step: 0.27 },
+  },
 ];
 
 /* ---------- the map: a long road from the haven in the south to the old city in the north ---------- */
@@ -321,7 +351,7 @@ export const zoneAt = (x: number, z: number) =>
 /** Weather on the King's Road, in the marsh and in the old city, chapter by chapter. */
 const WEATHER: Record<string, [Weather, Weather, Weather]> = {
   anuradhapura: ['rain', 'fog', 'embers'], sigiriya: ['dust', 'fog', 'storm'], polonnaruwa: ['rain', 'fog', 'storm'],
-  kandy: ['fog', 'rain', 'storm'], galle: ['storm', 'fog', 'embers'],
+  kandy: ['fog', 'rain', 'storm'], galle: ['storm', 'fog', 'embers'], lanka: ['embers', 'fog', 'embers'],
 };
 export const weatherAt = (r: RegionDef, zone: ZoneDef): Weather =>
   zone.id === 'haven' ? 'clear' : zone.id === 'vault' ? 'dark' : zone.id === 'jungle' ? 'rain' : zone.id === 'desert' ? 'dust' : WEATHER[r.id][zone.id === 'road' ? 0 : zone.id === 'marsh' ? 1 : 2];

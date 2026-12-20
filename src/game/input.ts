@@ -1,4 +1,6 @@
-/** Unified desktop (keyboard + mouse) and mobile (virtual stick + buttons) input. */
+import nipplejs from 'nipplejs';
+
+/** Unified desktop (keyboard + mouse) and mobile (nipple.js thumb stick + buttons) input. */
 export class Input {
   keys = new Set<string>();
   private pressed = new Set<string>();
@@ -30,27 +32,22 @@ export class Input {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => { this.wheel += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
 
-    this.bindStick();
+    if (this.touch) this.bindStick();
   }
 
   private bindStick() {
-    const zone = document.getElementById('stick')!; const knob = document.getElementById('knob')!;
-    let id = -1;
-    const move = (e: PointerEvent) => {
-      const r = zone.getBoundingClientRect(); const half = r.width / 2;
-      let x = (e.clientX - r.left - half) / half; let y = (e.clientY - r.top - half) / half;
-      const len = Math.hypot(x, y); if (len > 1) { x /= len; y /= len; }
-      this.stick.x = x; this.stick.y = y;
-      knob.style.transform = `translate(${x * half * 0.6}px, ${y * half * 0.6}px)`;
-    };
-    const end = (e: PointerEvent) => {
-      if (e.pointerId !== id) return;
-      id = -1; this.stick.x = this.stick.y = 0; knob.style.transform = '';
-    };
-    zone.addEventListener('pointerdown', (e) => { id = e.pointerId; zone.setPointerCapture(id); move(e); e.preventDefault(); });
-    zone.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e); });
-    zone.addEventListener('pointerup', end);
-    zone.addEventListener('pointercancel', end);
+    // the stick appears under the thumb wherever it lands in the lower-left of the screen
+    const zone = document.getElementById('stick')!;
+    const pad = nipplejs.create({ zone, mode: 'dynamic', size: 124, fadeTime: 120, color: { front: '#d9b45a', back: 'rgba(255, 255, 255, 0.2)' } });
+    const rest = () => { this.stick.x = this.stick.y = 0; zone.classList.remove('on'); };
+    pad.on('start', () => zone.classList.add('on'));
+    pad.on('move', (e) => {
+      // nipple.js reports up as positive; the game's stick uses screen-down as positive
+      const v = e.data.vector; const len = Math.hypot(v.x, v.y); const k = len > 1 ? 1 / len : 1;
+      this.stick.x = v.x * k; this.stick.y = -v.y * k;
+    });
+    pad.on('end', rest);
+    window.addEventListener('blur', rest);
   }
 
   /** True once per key press (or per on-screen button tap). */

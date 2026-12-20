@@ -30,7 +30,8 @@ const newCode = () => {
   return code;
 };
 const listing = () => [...rooms.entries()]
-  .filter(([, r]) => r.open && r.players.size < MAX_PLAYERS)
+  .filter(([, r]) => r.open)
+  .sort((a, b) => (a[1].players.size >= MAX_PLAYERS) - (b[1].players.size >= MAX_PLAYERS) || b[1].players.size - a[1].players.size)
   .slice(0, 50)
   .map(([code, r]) => ({ code, name: r.name, host: r.host, ch: r.ch, players: r.players.size, max: MAX_PLAYERS }));
 

@@ -66,3 +66,28 @@ export function animateBeast(b: Beast, t: number, moving: number) {
 }
 
 export function disposeBeast(b: Beast) { for (const m of b.meshes) m.dispose(); for (const m of b.mats) m.dispose(); b.root.dispose(); }
+
+/** The Dandu Monara: Ravana's flying wooden peacock. It is ridden like a mount, but it flies. */
+export interface Flyer extends Beast { wings: Mesh[] }
+export const DANDU = { id: 'dandu', speed: 2.7, height: 5.5 };
+export function buildDandu(scene: Scene): Flyer {
+  const root = new TransformNode('dandu', scene); const meshes: Mesh[] = [];
+  const cm = (r: number, g: number, b: number, e = 0) => { const m = new StandardMaterial('dandu', scene); m.diffuseColor = new Color3(r, g, b); m.emissiveColor = new Color3(r, g, b).scale(e); m.specularColor = new Color3(0.3, 0.3, 0.2); return m; };
+  const gold = cm(0.8, 0.58, 0.16, 0.02), wood = cm(0.5, 0.33, 0.12, 0.02), red = cm(0.6, 0.1, 0.08, 0.02), teal = cm(0.08, 0.6, 0.56, 0.12);
+  // the body is built facing +x, inside a turned holder, so that the mount's own forward (+z) is the beak
+  const body = new TransformNode('danduBody', scene); body.parent = root; body.rotation.y = -Math.PI / 2; body.scaling.setAll(0.8);
+  const part = (m: Mesh, mat: StandardMaterial, x: number, y: number, z: number, parent: TransformNode = body) => { m.material = mat; m.position.set(x, y, z); m.parent = parent; m.isPickable = false; meshes.push(m); return m; };
+  const hull = part(MeshBuilder.CreateSphere('d', { diameter: 2, segments: 10 }, scene), wood, 0, 0, 0); hull.scaling.set(3, 1.1, 1.5);
+  const neck = part(MeshBuilder.CreateCylinder('d', { height: 3.2, diameterTop: 0.55, diameterBottom: 1.1, tessellation: 8 }, scene), teal, 2.9, 1.5, 0); neck.rotation.z = -0.6;
+  part(MeshBuilder.CreateSphere('d', { diameter: 1.3, segments: 8 }, scene), teal, 3.9, 3, 0);
+  const beak = part(MeshBuilder.CreateCylinder('d', { height: 1.1, diameterTop: 0, diameterBottom: 0.45, tessellation: 6 }, scene), gold, 4.8, 2.9, 0); beak.rotation.z = -Math.PI / 2;
+  for (const dz of [-0.3, 0, 0.3]) part(MeshBuilder.CreateBox('d', { width: 0.12, height: 0.9, depth: 0.12 }, scene), gold, 3.8, 4, dz);
+  const wings = [-1, 1].map((sd) => { const w = MeshBuilder.CreateBox('d', { width: 2.6, height: 0.14, depth: 5.4 }, scene); w.position.z = 2.7; w.bakeCurrentTransformIntoVertices(); part(w, gold, 0.3, 0.5, sd * 1.2); w.scaling.z = sd; return w; });
+  for (let i = 0; i < 9; i++) {
+    const f = MeshBuilder.CreateBox('d', { width: 4.6, height: 0.1, depth: 0.5 }, scene); f.position.x = -2.3; f.bakeCurrentTransformIntoVertices(); part(f, i % 2 ? teal : gold, -2.6, 0.5, 0);
+    const t = (i - 4) / 4; f.rotation.y = t * 0.75; f.rotation.z = -0.25 - (1 - Math.abs(t)) * 0.55;
+    const eye = part(MeshBuilder.CreateSphere('d', { diameter: 0.8, segments: 6 }, scene), i % 2 ? gold : teal, -4.5, 0, 0, f); eye.scaling.y = 0.3;
+  }
+  const none = new TransformNode('danduNone', scene); none.parent = root;
+  return { root, legs: [], head: none, tail: none, meshes, mats: [gold, wood, red, teal], back: 1.35, wings };
+}

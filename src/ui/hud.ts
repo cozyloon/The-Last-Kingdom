@@ -1,3 +1,4 @@
+import { itemIcon } from './itemIcons';
 import { Item, ZMIN, canWear, POTION_PRICE, RARITY_COLORS, RARITY_NAMES, SkillDef, itemPrice, itemStats, itemValue } from '../game/data';
 import { itemName, tr } from '../game/i18n';
 import type { Input } from '../game/input';
@@ -31,12 +32,7 @@ export type DotKind = 'enemy' | 'elite' | 'npc' | 'talk' | 'goal' | 'portal' | '
 export interface Dot { x: number; z: number; k: DotKind; c?: string }
 type Src = { bag: number } | { eq: string } | { shop: number };
 
-function icon(it: Item) {
-  const n = it.name;
-  if (it.slot === 'weapon') return /Axe/.test(n) ? '🪓' : /Spear|Lance/.test(n) ? '🔱' : /Sabre|Urumi/.test(n) ? '⚔️' : '🗡️';
-  if (it.slot === 'armor') return /Sash|Vest/.test(n) ? '🥋' : '🛡️';
-  return /Seal|Relic/.test(n) ? '🪷' : /Tooth/.test(n) ? '🦷' : '📿';
-}
+const icon = itemIcon;
 const SLOT_ICON: Record<string, string> = { weapon: '🗡️', armor: '🛡️', amulet: '📿' };
 const TAB_NAMES: Record<string, string> = { weapon: 'Weapons', armor: 'Armor', amulet: 'Amulets' };
 

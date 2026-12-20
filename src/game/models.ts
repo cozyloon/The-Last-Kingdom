@@ -1,5 +1,5 @@
 import {
-  AnimationGroup, AssetContainer, Color3, LoadAssetContainerAsync, Mesh, MeshBuilder, PBRMaterial, Scene, Skeleton, StandardMaterial, TransformNode,
+  AnimationGroup, AssetContainer, Color3, LoadAssetContainerAsync, Mesh, MeshBuilder, PBRMaterial, Scene, Skeleton, StandardMaterial, Texture, TransformNode,
   VertexBuffer, VertexData,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF/2.0';
@@ -213,13 +213,64 @@ export function makeArc(scene: Scene, inner: number, outer: number, half: number
 }
 
 /* ---------- downloaded character models (KayKit, CC0) ---------- */
-export const MODEL_NAMES = ['Knight', 'Rogue', 'Mage', 'Barbarian', 'Skeleton_Warrior', 'Skeleton_Rogue', 'Skeleton_Mage', 'Skeleton_Minion'];
+export const MODEL_NAMES = ['Knight', 'Rogue', 'Mage', 'Barbarian', 'Rogue_Hooded', 'Skeleton_Warrior', 'Skeleton_Rogue', 'Skeleton_Mage', 'Skeleton_Minion'];
+/** Weapons the skeleton models carry; they are separate files that hang from the hand bones. */
+const WEAPON_NAMES = ['Skeleton_Blade', 'Skeleton_Axe', 'Skeleton_Crossbow', 'Skeleton_Staff', 'Skeleton_Shield_Large_A', 'Skeleton_Shield_Small_A'];
+const HELD: Record<string, string> = { sword: 'Skeleton_Blade', club: 'Skeleton_Axe', bow: 'Skeleton_Crossbow', staff: 'Skeleton_Staff' };
 const MODEL_SCALE = 0.95;
 const containers = new Map<string, AssetContainer>();
 const modelMats = new Map<string, StandardMaterial>();
-const BODY_PART = /_(ArmLeft|ArmRight|Body|Head|LegLeft|LegRight|Eyes|Jaw|Skull|Cloak)$/;
+const BODY_PART = /_(ArmLeft|ArmRight|Body|Head|Head_Hooded|LegLeft|LegRight|Eyes|Jaw|Skull|Cloak)$/;
 
 interface Glb { groups: Map<string, AnimationGroup>; skeletons: Skeleton[]; cur: string; attack: string; node: TransformNode; busy: boolean; }
+
+/* ---------- scenery pieces (KayKit Dungeon Remastered): walls, pillars, barrels, crates ---------- */
+export const PROP_NAMES = ['wall', 'wall_cracked', 'wall_broken', 'wall_half', 'wall_endcap', 'wall_arched', 'wall_gated', 'wall_window_open', 'pillar', 'pillar_decorated', 'column',
+  'torch_mounted', 'barrel_large', 'barrel_small_stack', 'box_large', 'box_stacked', 'crates_stacked', 'keg', 'rubble_large', 'rubble_half', 'banner_patternA_red', 'banner_shield_yellow',
+  'sword_shield_gold', 'coin_stack_large', 'table_medium_broken', 'chest_gold', 'floor_tile_large', 'floor_tile_large_rocks', 'floor_dirt_large'];
+const props = new Map<string, Mesh>();
+/** One piece of scenery to make instances of, or undefined if it did not load (the world then falls back to plain blocks). */
+export const prop = (name: string) => props.get(name);
+/** Loads the scenery pieces. Each becomes a single hidden mesh; all of them share one material and one small texture. */
+export const NATURE = {
+  trees: ['Tree_1_A', 'Tree_1_B', 'Tree_2_A', 'Tree_2_B', 'Tree_2_C', 'Tree_3_A', 'Tree_3_B', 'Tree_4_A', 'Tree_4_B'],
+  bare: ['Tree_Bare_1_B', 'Tree_Bare_2_B'],
+  bushes: ['Bush_2_B', 'Bush_2_C', 'Bush_3_B', 'Bush_4_B', 'Bush_4_C'],
+  rocks: ['Rock_1_E', 'Rock_1_G', 'Rock_1_H', 'Rock_2_C', 'Rock_2_D'],
+};
+export const MEDIEVAL = ['building_castle_yellow', 'building_tower_A_yellow', 'building_tower_B_yellow', 'building_home_A_yellow', 'building_home_B_yellow', 'building_market_yellow',
+  'building_barracks_yellow', 'building_tavern_yellow', 'building_blacksmith_yellow', 'building_well_yellow', 'flag_yellow', 'wall_straight', 'wall_straight_gate', 'wall_corner_A_outside', 'fence_stone_straight'];
+async function loadSet(scene: Scene, names: string[], file: (n: string) => string, mat: StandardMaterial) {
+  await Promise.all(names.map(async (name) => {
+    try {
+      const c = await LoadAssetContainerAsync(file(name), scene);
+      c.addAllToScene();
+      const parts = c.meshes.filter((m) => m.getTotalVertices() > 0) as Mesh[];
+      for (const m of parts) m.computeWorldMatrix(true);
+      const one = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      // merging bakes in the mirrored glTF root, which reverses the triangle winding
+      one.flipFaces(false); one.refreshBoundingInfo();
+      one.name = `prop_${name}`; one.material = mat; one.isPickable = false; one.receiveShadows = true; one.setEnabled(false);
+      for (const mt of c.materials) mt.dispose(true, true);
+      for (const n of [...c.meshes, ...c.transformNodes]) if (n !== one && !n.isDisposed()) n.dispose();
+      props.set(name, one);
+    } catch (e) { console.warn(`Scenery piece ${name} did not load; plain shapes stand in for it`, e); }
+  }));
+}
+/** Loads the scenery: dungeon pieces (KayKit Dungeon Remastered), trees, bushes and rocks (KayKit Forest Nature) and buildings (KayKit Medieval Hexagon). */
+export async function preloadProps(scene: Scene) {
+  const mk = (name: string, tex: string, lift: Color3) => {
+    const m = new StandardMaterial(name, scene); m.diffuseTexture = new Texture(tex, scene, false, false);
+    m.diffuseColor = lift; m.specularColor = new Color3(0.06, 0.06, 0.06); m.maxSimultaneousLights = 8; return m;
+  };
+  // both palettes are dark for this night lighting, so they are lifted
+  await Promise.all([
+    loadSet(scene, PROP_NAMES, (n) => `./assets/props/${n}.glb`, mk('prop', './assets/props/dungeon_texture.png', new Color3(2.2, 2.2, 2.3))),
+    loadSet(scene, Object.values(NATURE).flat(), (n) => `./assets/nature/${n}_Color1.gltf`, mk('nature', './assets/nature/forest_texture.png', new Color3(0.82, 0.95, 0.8))),
+    loadSet(scene, MEDIEVAL, (n) => `./assets/medieval/${n}.gltf`, mk('medieval', './assets/medieval/hexagons_medieval.png', new Color3(1.25, 1.2, 1.1))),
+  ]);
+  return props.size;
+}
 
 /** Loads the character models. Any that fail are simply left out, and the built-in figures are used instead. */
 export async function preloadModels(scene: Scene, onProgress: (done: number, total: number) => void) {
@@ -231,7 +282,10 @@ export async function preloadModels(scene: Scene, onProgress: (done: number, tot
       containers.set(name, c);
     } catch (e) { console.warn(`Model ${name} did not load; using the built-in figure`, e); }
     onProgress(++done, MODEL_NAMES.length);
-  }));
+  }).concat(WEAPON_NAMES.map(async (name) => {
+    try { containers.set(name, await LoadAssetContainerAsync(`./assets/weapons/${name}.gltf`, scene)); }
+    catch (e) { console.warn(`Weapon ${name} did not load; the enemy goes without it`, e); }
+  })));
   return containers.size;
 }
 
@@ -264,6 +318,17 @@ function buildModel(scene: Scene, look: Look): Rig {
     m.isPickable = false; m.alwaysSelectAsActiveMesh = true;
     if (!BODY_PART.test(m.name) && !show.includes('*') && !show.includes(m.name)) { m.setEnabled(false); continue; }
     m.material = modelMat(scene, m.material as PBRMaterial | null, base, !!look.ghost); meshes.push(m);
+  }
+  if (look.model!.startsWith('Skeleton_')) {
+    const hold = (hand: string, weapon: string | undefined) => {
+      const src = weapon ? containers.get(weapon)?.meshes.find((m) => m.getTotalVertices() > 0) as Mesh | undefined : undefined;
+      const slot = node.getChildTransformNodes(false).find((n) => n.name === hand);
+      if (!src || !slot) return;
+      const w = src.clone('held', slot)!; w.isPickable = false; w.alwaysSelectAsActiveMesh = true; w.setEnabled(true);
+      w.material = modelMat(scene, src.material as PBRMaterial | null, base, !!look.ghost); meshes.push(w);
+    };
+    hold('handslot.r', HELD[look.weapon ?? '']);
+    if (look.shield) hold('handslot.l', look.helm ? 'Skeleton_Shield_Large_A' : 'Skeleton_Shield_Small_A');
   }
   const groups = new Map<string, AnimationGroup>();
   for (const g of inst.animationGroups) { g.stop(); g.enableBlending = true; g.blendingSpeed = 0.14; groups.set(g.name, g); }

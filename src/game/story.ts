@@ -10,16 +10,22 @@ export interface Line { who?: string; text: string }
 export interface NpcDef {
   id: string; name: string; role: string; model: string; show: string[]; tint: [number, number, number];
   x: number; z: number; idle: string;
+  /** The scenes (first, last) during which this person is present; absent means always. */
+  when?: [number, number];
 }
 export interface ClueDef { id: string; name: string; x: number; z: number; text: string[] }
-export type Step =
+/** A figure of legend the player becomes for a scene. */
+export type Role = 'ravana' | 'rama';
+export type Step = (
   | { kind: 'talk'; npc: string; goal: string; lines: Line[] }
-  | { kind: 'examine'; clue: string; goal: string }
+  | { kind: 'examine'; clue: string; goal: string; cine?: boolean }
   | { kind: 'kill'; count: number; goal: string }
-  | { kind: 'elite' | 'boss'; goal: string; toast: string };
+  | { kind: 'elite' | 'boss'; goal: string; toast: string; enemy?: string; at?: { x: number; z: number } }
+) & { as?: Role };
 export interface Story { prologue: string[]; npcs: NpcDef[]; clues: ClueDef[]; steps: Step[]; epilogue: string[] }
 
 import { lang } from './i18n';
+import { roadX } from './road';
 import { STORY_SI } from './story.si';
 
 export const NARRATOR = 'The Chronicle';
@@ -325,6 +331,86 @@ const STORY_EN: Story[] = [
       'The chronicle of the Watch has no last leaf. The Seal holds. For now, the dead are quiet.',
     ],
   },
+  /* ------------------------------------------------------------------ VI · Lankapura (the legend of the Ramayana, told from Lanka) */
+  {
+    prologue: [
+      'The oldest leaf of the chronicle is not history. It is the tale the island was telling long before anyone wrote it down, and the island tells it from its own side.',
+      'Ravana, ten-crowned king of Lanka, ruled from a city of gold. He was a scholar, a healer, a player of the veena, and the master of the Dandu Monara: a great wooden peacock that flew.',
+      'Across the sea, in the forest of Panchavati, the exiled prince Rama kept a stronghold with his wife Sita and his brother Lakshmana. There Lakshmana drew his blade on Ravana\'s sister and sent her home maimed.',
+      'In this leaf you are Ravana. What you do next will be sung for three thousand years, and not kindly.',
+    ],
+    npcs: [
+      { id: 'shurpanakha', name: 'Shurpanakha', role: "Ravana's sister", model: 'Mage', show: ['Mage_Cape'], tint: [0.75, 0.45, 0.9], x: -2.8, z: -279, idle: 'I went to them with open hands. Look what they sent back.' },
+      { id: 'mandodari', name: 'Mandodari', role: 'Queen of Lanka', model: 'Mage', show: [], tint: [1, 0.75, 0.8], x: 2.8, z: -272, idle: 'A king can win every battle and still lose his house.' },
+      { id: 'vibhishana', name: 'Vibhishana', role: "Ravana's youngest brother", model: 'Mage', show: ['Mage_Cape', 'Mage_Hat'], tint: [0.75, 0.7, 1], x: -2.8, z: -64, idle: 'I love my brother. That is why I must tell him when he is wrong.', when: [0, 7] },
+      { id: 'indrajit', name: 'Indrajit', role: "Ravana's son, conqueror of Indra", model: 'Mage', show: ['2H_Staff', 'Mage_Cape'], tint: [0.5, 0.5, 1], x: 2.8, z: -64, idle: 'Father, give the word and I will bind their princes as I bound the king of the gods.', when: [0, 9] },
+      { id: 'kumbhakarna', name: 'Kumbhakarna', role: "Ravana's brother, the sleeping giant", model: 'Barbarian', show: ['2H_Axe', 'Barbarian_Hat'], tint: [0.85, 0.6, 0.5], x: -24, z: -13, idle: '...', when: [0, 9] },
+      { id: 'sita', name: 'Sita', role: 'Princess of Mithila', model: 'Mage', show: [], tint: [1, 0.85, 0.9], x: 30, z: -14, idle: 'This grove is beautiful. I have hated every leaf of it.', when: [5, 99] },
+    ],
+    clues: [
+      { id: 'hermitage', name: 'the hermitage of Panchavati', x: -36, z: -205, text: [
+        'The guard is broken. A golden deer, sent ahead, has drawn Rama and Lakshmana deep into the trees. Sita stands alone inside the line Lakshmana drew around the door.',
+        'You come to her as a beggar asking alms. She steps across the line to give them. You take her by the arm, and the Dandu Monara lifts over the forest.',
+        'The old vulture-king Jatayu rises to stop you and fights you in the open sky. He falls with his wings cut away. Below, Sita drops her jewels one by one, so that someone may follow.',
+      ] },
+      { id: 'grove', name: 'the Ashoka grove', x: 26, z: -14, text: [
+        'You bring the Dandu Monara down on the island and carry her to the Ashoka grove, the fairest garden in Lanka, and set a guard of women about her.',
+        'You could have put her in a cell. You did not. The island remembers that too.',
+      ] },
+    ],
+    steps: [
+      { kind: 'talk', as: 'ravana', npc: 'shurpanakha', goal: 'Hear your sister Shurpanakha, by the harbour.', lines: [
+        { text: 'Brother. Look at my face. I crossed the sea to the princes in the forest of Panchavati, and the younger one drew his blade and did this, and the elder watched and smiled.' },
+        { text: 'They have a stronghold there, and a princess, Sita, whom they prize above everything they own.' },
+        you('They will answer for it.'),
+        { text: 'Then do not send a soldier. Go yourself. Take from them what they prize, and let them learn what it is to be made less.' },
+      ] },
+      { kind: 'talk', as: 'ravana', npc: 'mandodari', goal: 'Speak with Queen Mandodari before you fly.', lines: [
+        { text: 'I know that look. You have already decided, and you have come to be told you are right.' },
+        { text: 'Avenge your sister if you must. Fight the princes openly, and I will arm you myself. But do not carry off another man\'s wife. No kingdom was ever made safer by that.' },
+        you('The Dandu Monara is ready. I will be back before the lamps are lit.'),
+        { text: 'Then fly, my king. The landing ground is yours. Their stronghold lies west of the road, deep in the forest. And remember that I asked you not to.' },
+      ] },
+      { kind: 'elite', as: 'ravana', enemy: 'ramaguard', at: { x: -30, z: -198 }, goal: 'Board the Dandu Monara (Z) and fly to Rama\'s stronghold in the western forest. Break its guard.', toast: 'The Guardian of Panchavati bars the way' },
+      { kind: 'examine', as: 'ravana', cine: true, clue: 'hermitage', goal: 'Seize Sita at the hermitage of Panchavati.' },
+      { kind: 'examine', as: 'ravana', cine: true, clue: 'grove', goal: 'Fly Sita north to your city and set her down in the Ashoka grove, east inside the walls.' },
+      { kind: 'talk', as: 'ravana', npc: 'sita', goal: 'Speak with Sita in the Ashoka grove.', lines: [
+        { text: 'You came as a beggar because you did not dare to come as a king. Remember that when they sing of you.' },
+        you('Everything in Lanka is yours. Ask, and it is given.'),
+        { text: 'I ask for nothing of yours. Look: I put this blade of grass between us. Cross it, and you are no king at all.' },
+        you('I will not cross it. No hand in Lanka will touch you against your will. You have my word.'),
+        { text: 'Then keep your word and count your days. He is coming. You have never met anyone like him.' },
+      ] },
+      { kind: 'elite', as: 'ravana', at: { x: 0, z: -18 }, goal: 'Hanuman has leapt the sea and set the city alight. Drive him out.', toast: 'Hanuman, Son of the Wind, is burning Lankapura' },
+      { kind: 'talk', as: 'ravana', npc: 'vibhishana', goal: 'Hear your brother Vibhishana at the waystation.', lines: [
+        { text: 'One of them crossed the sea in a leap and burned half the city. That was a messenger, brother. Think what the army is.' },
+        { text: 'Give her back. Give her back today, with honour, and no one dies. I say it in open court because I love you.' },
+        you('You speak for my enemy in my own hall. Go to him, then. You are no brother of mine.'),
+        { text: 'I will go. And when the tale is told they will call me a traitor here and a saint there, and both will be half right. Farewell, Ravana.' },
+      ] },
+      { kind: 'kill', as: 'ravana', count: 12, goal: 'A bridge of stones has reached the southern shore. Throw back the first of Rama\'s host on the road by the harbour' },
+      { kind: 'talk', as: 'ravana', npc: 'kumbhakarna', goal: 'Wake your brother Kumbhakarna in the hall of pillars, west of the road.', lines: [
+        { text: '...Brother. You woke me. It is not my season. So it is war.' },
+        { text: 'Vibhishana was right, and you know it. You should have sent her home.' },
+        you('Will you fight?'),
+        { text: 'I will tell you that you are wrong, and then I will go out and die for you. That is what a brother is. Do not grieve long. Finish it.' },
+      ] },
+      { kind: 'elite', as: 'ravana', enemy: 'lakshmana', at: { x: 0, z: -34 }, goal: 'Kumbhakarna has fallen, and Lakshmana has slain your son Indrajit. Face Lakshmana inside the walls.', toast: 'Lakshmana, the Unsleeping, enters the city' },
+      { kind: 'boss', as: 'ravana', goal: 'Rama stands before the golden palace. Meet him.', toast: 'Rama, Prince of Ayodhya, stands before your palace' },
+      { kind: 'boss', as: 'rama', enemy: 'ravana', goal: 'The tale turns. You are Rama now: with Hanuman at your side, end the war before the golden palace.', toast: 'Ravana, Ten-Crowned King of Lanka, will not yield' },
+      { kind: 'talk', as: 'rama', npc: 'sita', goal: 'As Rama, go to Sita in the Ashoka grove.', lines: [
+        { text: 'You came by the door you opened yourself. I said I would leave by no other.' },
+        you('He is dead. I had thought I would feel more than this.'),
+        { text: 'He kept one promise to the end: he never crossed the blade of grass. Say that of him when you tell it, whatever else you say.' },
+        you('Lakshmana is with him now, asking what he knew. A wise enemy is still a teacher.'),
+      ] },
+    ],
+    epilogue: [
+      'For days Ravana held the field. On the last day Rama loosed the arrow of Brahma, and the ten-crowned king fell before his own palace. Rama crowned Vibhishana king of Lanka and sailed north with Sita.',
+      'On the island the tale stayed in the land itself: the grove at Seetha Eliya, the falls and the cave at Ella that carry Ravana\'s name, the hill of Rumassala that fell from Hanuman\'s hand.',
+      'Across the sea they call him a demon. Here many still call him a great king who did one unforgivable thing. The chronicle keeps both. That is what a chronicle is for.',
+    ],
+  },
 ];
 
 /** Lays a translation (a flat list of strings, see story.si.ts) over a chapter. A list of the wrong length is refused. */
@@ -346,4 +432,19 @@ function localize(s: Story, t: string[] | undefined, i: number): Story {
     epilogue: s.epilogue.map(next),
   };
 }
+/**
+ * The chapters share one map, so each one moves its people and its first clue: the second person stands somewhere else in
+ * the Haven, the third somewhere else at the waystation, and the first clue lies at a different spot west of the road.
+ */
+const SPOTS: { haven: [number, number]; way: [number, number]; clue: [number, number] }[] = [
+  { haven: [2.8, -272], way: [2.8, -64], clue: [-9, -120] },
+  { haven: [-3.2, -270], way: [-2.8, -62], clue: [-12, -134] },
+  { haven: [3.4, -266], way: [4.5, -67], clue: [-10, -106] },
+  { haven: [-3, -275], way: [-3.5, -66], clue: [-8, -166] },
+  { haven: [3, -277], way: [2.5, -60], clue: [-12, -76] },
+];
+SPOTS.forEach((sp, i) => {
+  const s = STORY_EN[i]; if (!s) return;
+  [s.npcs[1].x, s.npcs[1].z] = sp.haven; [s.npcs[2].x, s.npcs[2].z] = sp.way; [s.clues[0].x, s.clues[0].z] = [sp.clue[0] + roadX(i, sp.clue[1]), sp.clue[1]]; // still west of the road, wherever this chapter's road runs
+});
 export const STORY: Story[] = lang === 'si' ? STORY_EN.map((s, i) => localize(s, STORY_SI[i], i)) : STORY_EN;

@@ -1,19 +1,23 @@
 import {
   AbstractMesh, ArcRotateCamera, Color3, Color4, ColorCurves, DefaultRenderingPipeline, Engine, GlowLayer, ImageProcessingConfiguration, Matrix, Mesh,
-  MeshBuilder, ParticleSystem, PointLight, SSAO2RenderingPipeline, Scene, StandardMaterial, Texture, TransformNode, Vector3,
+  MeshBuilder, ParticleSystem, PointLight, SSAO2RenderingPipeline, Scene, ShaderMaterial, StandardMaterial, Texture, TransformNode, Vector3,
 } from '@babylonjs/core';
 import { account } from './account';
 import { GameAudio } from './audio';
-import { Beast, MOUNTS, PETS, animateBeast, buildBeast, disposeBeast } from './beasts';
+import { Beast, DANDU, Flyer, MOUNTS, PETS, animateBeast, buildBeast, buildDandu, disposeBeast } from './beasts';
 import {
   ACTIVE, BAR_KEYS, KIND_DESC, BOSS_POS, BOUND, CAMP_COUNT, CampDef, HORSE_POS, STABLE_POS, WAY_POS, Weather, ZMIN, inSafe, weatherAt, zoneAt, CLASSES, ClassDef, Custom, DEFAULT_CUSTOM, ELITE_POS, ENEMIES, EnemyDef, Item, PORTAL_POS, POTION_PRICE, RARITY_COLORS,
   REGIONS, SKILL_GATES, SKILL_MAX, SPAWN, SkillDef, Special, UTILITY, VENDOR_NAMES, VENDOR_POS, campsFor, canWear, passivesFor, clamp, customLook, genItem, itemPrice, itemValue, loot, rand,
 } from './data';
 import { itemName, tr } from './i18n';
 import { Input } from './input';
-import { Rig, animateRig, buildHumanoid, disposeRig, makeArc, mat, sleepRig } from './models';
+import { Rig, animateRig, buildHumanoid, disposeRig, makeArc, mat, prop, sleepRig } from './models';
 import { Msg, Net } from './net';
-import { ClueDef, NARRATOR, NpcDef, STORY, Step } from './story';
+import { ClueDef, NARRATOR, NpcDef, Role, STORY, Step } from './story';
+import { cutFor, intro } from './cuts';
+import { roadX } from './road';
+import { Decal, makeDecal } from './decal';
+import { Mist, makeAura, makeMist } from './shaders';
 import { World, buildWorld, makeFlare } from './world';
 import { Dot, Hud, TreeNode } from '../ui/hud';
 
@@ -22,15 +26,28 @@ const HERO_KEY = 'the-last-kingdom-hero';
 const BAG_SIZE = 24;
 /** Cutscene shots: target x, y, z, distance, tilt, swing. The landmark from afar, the plaza, the road, the landmark close. */
 const CUTS = [[0, 7, 34, 54, 1.25, 0], [-1.4, 1.6, -280, 18, 1.3, 0.5], [0, 2, 8, 30, 1.32, 0.9], [0, 2, -28, 24, 1.15, -0.7], [0, 9, 36, 34, 1.42, 0.5], [-24, 2, -16, 24, 1.2, -0.4]];
+const ROLE_LOOK: Record<Role, { model: string; show: string[]; tint: Color3 }> = {
+  ravana: { model: 'Knight', show: ['2H_Sword', 'Knight_Helmet', 'Knight_Cape'], tint: new Color3(1, 0.78, 0.32) },
+  rama: { model: 'Rogue', show: ['2H_Crossbow', 'Rogue_Cape'], tint: new Color3(0.5, 0.7, 1) },
+};
+const ROLE_NAME: Record<Role, [string, string]> = { ravana: ['Ravana', 'King of Lanka'], rama: ['Rama', 'Prince of Ayodhya'] };
 /** Where the packs of a 'fight' scene gather: just off the road, on the way north. */
-const FIGHT_POS = [[11, -246], [17, -239], [8, -236]];
+/** Where a chapter's "clear them out" fight happens: a different stretch of the road in each chapter. */
+const FIGHT_AT = [[11, -246], [-10, -244], [13, -228], [-9, -226], [9, -212], [11, -246]];
+const FIGHT_OFF = [[0, 0], [6, 7], [-3, 10]];
+/** Places a treasure chest may stand (x, z, royal); each visit to a map uses a random handful of them. */
+const CHEST_SPOTS: [number, number, boolean][] = [
+  [9, -250, false], [-28, -230, false], [-44, -192, true], [16, -200, false], [30, -214, false], [-22, -176, false], [-34, -142, false], [-46, -90, true],
+  [26, -152, false], [-8, -102, false], [24, -72, false], [-26, -124, false], [-22, -42, false], [22, -30, false], [34, -8, true], [-36, -30, false], [12, -112, false], [-40, -214, false],
+];
+interface Chest { id: string; mesh: AbstractMesh; glow: Mesh; x: number; z: number; royal: boolean; open: boolean; col: { x: number; z: number; r: number } }
 const BLUE = new Color3(0.35, 0.7, 1);
 /** What each kind of weather does: fog thickness, rain per second, daylight, drifting motes, lightning. */
 const WX: Record<Weather, { fog: number; rain: number; hemi: number; bolt?: boolean }> = {
   clear: { fog: 1, rain: 0, hemi: 1 }, rain: { fog: 1.5, rain: 800, hemi: 0.85 }, fog: { fog: 2.4, rain: 0, hemi: 0.9 },
   storm: { fog: 1.8, rain: 1300, hemi: 0.7, bolt: true }, embers: { fog: 1.25, rain: 0, hemi: 0.95 }, dust: { fog: 1.5, rain: 0, hemi: 1.3 }, dark: { fog: 2.2, rain: 0, hemi: 0.5 },
 };
-interface Marker { root: TransformNode; rings: Mesh[]; beam: Mesh; arrow: Mesh }
+interface Marker { root: TransformNode; ring: Mesh; ringMat: ShaderMaterial; beam: Mesh; arrow: Mesh }
 
 type EState = 'idle' | 'chase' | 'windup' | 'cast' | 'pounce' | 'chargeWind' | 'charge' | 'dead';
 interface Enemy {
@@ -39,11 +56,19 @@ interface Enemy {
   bar: Mesh; camp: number; dieT: number; enraged: boolean; dirX: number; dirZ: number; hitSet: Set<number>;
   cast: Special | null; fx: number; fz: number; tx: number; tz: number; dur: number; homeX: number; homeZ: number;
   nx: number; nz: number; nr: number; seen: number;
+  /** Its trait's own clock, counter, and time left out of reach. */
+  tt: number; n: number; veil: number;
+  /** Idle wandering: where it is heading, which way it looks, and how long until it picks again. */
+  wx: number; wz: number; wf: number; wt: number;
+  /** The fire around a boss or champion. */
+  aura?: ShaderMaterial;
 }
 interface Remote {
   id: number; name: string; rig: Rig | null; x: number; z: number; f: number; tx: number; tz: number; tf: number; y: number;
   moving: number; atk: number; whirl: boolean; hp: number; dead: boolean; animT: number;
   ride: string; mount: Beast | null; mountId: string;
+  /** The look they chose, kept so their body can be rebuilt when the tale changes who everyone is. */
+  cu?: Partial<Custom>;
 }
 interface Drop {
   mesh: Mesh; kind: 'gold' | 'potion' | 'item'; item?: Item; amount: number; t: number;
@@ -52,10 +77,10 @@ interface Drop {
   /** Ground ring and light beams (items only), and the name plate floating over it. */
   extras: Mesh[]; label: HTMLElement | null; lw: number; pull?: boolean;
 }
-const GOLD = new Color3(1, 0.82, 0.25), RED = new Color3(1, 0.25, 0.12);
+const GOLD = new Color3(1, 0.82, 0.25), RED = new Color3(1, 0.25, 0.12), MINOR = new Color3(0.75, 0.45, 0.12);
 interface Fx { mesh: Mesh; m: StandardMaterial; t: number; life: number; r0: number; r1: number; }
 interface Shot { mesh: Mesh; vx: number; vz: number; life: number; dmg: number; friendly: boolean; cosmetic: boolean; pierce: boolean; hit: Set<Enemy>; r: number; ps: ParticleSystem | null; }
-interface Hazard { mesh: Mesh; x: number; z: number; r: number; t: number; dmg: number; friendly: boolean; color: Color3; }
+interface Hazard { mesh: Mesh; mat: ShaderMaterial; x: number; z: number; r: number; t: number; t0: number; dmg: number; friendly: boolean; color: Color3; }
 interface Target { id: number; x: number; z: number; }
 
 export class Game {
@@ -75,7 +100,13 @@ export class Game {
   private blood: ParticleSystem;
   private dust: ParticleSystem;
   private portal: Mesh | null = null;
-  private npcs: { def: NpcDef; rig: Rig; mark: Mesh; x: number; z: number }[] = [];
+  private npcs: { def: NpcDef; rig: Rig; mark: Mesh; x: number; z: number; off?: boolean }[] = [];
+  /** The figure of legend the hero is playing in this scene (their class and skills stay their own). */
+  private role: Role | '' = '';
+  private flyY = 0;
+  /** A scene fought as a duel: the roaming packs stay away. */
+  private duel = false;
+  private ally: { rig: Rig; x: number; z: number; t: number; cd: number; atk: number } | null = null;
   private clue: { def: ClueDef; mesh: Mesh; x: number; z: number } | null = null;
   private vendor: { name: string; rig: Rig; mark: Mesh; x: number; z: number } | null = null;
   private shop: Item[] = [];
@@ -90,6 +121,8 @@ export class Game {
   private sidePack = false;
   private campList: CampDef[] = [];
   private rain!: ParticleSystem;
+  private mist!: Mist;
+  private waves: { d: Decal; t: number }[] = [];
   private motes!: ParticleSystem;
   private zoneId = '';
   private wx = WX.clear;
@@ -129,7 +162,7 @@ export class Game {
   private custom: Custom = { ...DEFAULT_CUSTOM };
   private cls: ClassDef = CLASSES[0];
   private chapter = 0;
-  private prog = { chapter: 0, stages: REGIONS.map(() => 0), kills: REGIONS.map(() => 0), seen: REGIONS.map(() => false), unlocked: 0 };
+  private prog = { chapter: 0, stages: REGIONS.map(() => 0), kills: REGIONS.map(() => 0), seen: REGIONS.map(() => false), unlocked: 0, chests: [] as string[] };
   private p = {
     x: SPAWN.x, z: SPAWN.z, facing: 0, hp: 100, mana: 100, level: 1, xp: 0, gold: 0, potions: 2, tree: {} as Record<string, number>, bar: [-1, -1, -1, -1],
     mounts: [] as string[], pets: [] as string[], mountId: '', petId: '', riding: false, side: 0,
@@ -157,13 +190,13 @@ export class Game {
       const ip = pipe.imageProcessing;
       ip.toneMappingEnabled = true; ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
       ip.exposure = 1.45; ip.contrast = 1.3;
-      ip.vignetteEnabled = true; ip.vignetteWeight = 2.2; ip.vignetteStretch = 0.25;
+      ip.vignetteEnabled = true; ip.vignetteWeight = 1.1; ip.vignetteStretch = 0.25;
       const curves = new ColorCurves(); curves.globalSaturation = -12; curves.shadowsHue = 225; curves.shadowsDensity = 35; curves.shadowsSaturation = 25;
       curves.highlightsHue = 32; curves.highlightsDensity = 28; curves.highlightsSaturation = 20;
       ip.colorCurvesEnabled = true; ip.colorCurves = curves;
       try {
         const ssao = new SSAO2RenderingPipeline('ssao', this.scene, { ssaoRatio: 0.5, blurRatio: 1 }, [this.camera]);
-        ssao.radius = 2.2; ssao.totalStrength = 1.15; ssao.samples = 8; ssao.maxZ = 120; ssao.expensiveBlur = false; this.ssao = true;
+        ssao.radius = 1.5; ssao.totalStrength = 0.7; ssao.samples = 12; ssao.maxZ = 120; ssao.expensiveBlur = true; // gentle and smoothed: no grainy black bands in creases this.ssao = true;
       } catch { /* ambient occlusion is optional */ }
       const glow = new GlowLayer('glow', this.scene, { mainTextureRatio: 0.5, blurKernelSize: 32 });
       glow.intensity = 0.7; this.glow = glow;
@@ -210,8 +243,9 @@ export class Game {
     this.engine.runRenderLoop(() => {
       const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
       if (this.running && !(this.paused && !this.online)) this.update(dt); else if (!this.running) this.idleCamera(dt);
-      if (this.engine.frameId % 10 === 0) this.world.focus(this.camera.target.z);
-      if (this.engine.frameId % 4 === 0 && this.running) this.world.reveal(this.p.x, this.p.z);
+      this.tick++;
+      if (this.tick % 10 === 0) this.world.focus(this.camera.target.z);
+      if (this.tick % 4 === 0 && this.running) this.world.reveal(this.p.x, this.p.z);
       this.glowOnly(); this.tune();
       this.scene.render();
       if (this.comicWait > 0 && --this.comicWait === 0 && this.dlg) { // the shot is on screen: ink it into the comic page
@@ -313,12 +347,19 @@ export class Game {
   }
   private buildPlayer() {
     if (this.rig) { this.dropShadows(this.rig); disposeRig(this.rig); }
-    this.rig = buildHumanoid(this.scene, customLook(this.custom));
-    this.rig.root.scaling.setAll(1.12); this.rig.root.position.set(this.p.x, 0, this.p.z);
+    const look = customLook(this.custom);
+    this.rig = buildHumanoid(this.scene, this.role ? { ...look, ...ROLE_LOOK[this.role] } : look);
+    this.rig.root.scaling.setAll(this.role === 'ravana' ? 1.3 : 1.12); this.rig.root.position.set(this.p.x, 0, this.p.z);
   }
 
   /** Called once the downloaded models are in memory: swap the hero over to them. */
   modelsReady() { this.buildPlayer(); this.castShadows(this.rig); }
+  /** The scenery pieces have arrived: the map is put up again with them in place of the plain blocks it started with. */
+  propsReady() {
+    if (this.running) return;
+    this.world.dispose(); this.world = buildWorld(this.scene, this.low, this.region, this.flare);
+    this.castShadows(this.rig); this.syncBeasts(); this.hud.mapReset(this.world.shapes, tr(this.region.name));
+  }
 
   setPaused(on: boolean) {
     if (!this.running || on === this.paused) return;
@@ -373,6 +414,7 @@ export class Game {
       if (s.story === 1) {
         this.prog.stages = REGIONS.map((_, i) => clamp(s.stages?.[i] ?? 0, 0, STORY[i].steps.length)); this.prog.kills = REGIONS.map((_, i) => s.kills?.[i] ?? 0);
         this.prog.seen = REGIONS.map((_, i) => !!s.seen?.[i]);
+        this.prog.chests = Array.isArray(s.chests) ? s.chests.filter((c: unknown) => typeof c === 'string').slice(-400) : [];
       } else { // a save from before the story existed: finished chapters stay finished, the rest begin their story
         this.prog.stages = REGIONS.map((_, i) => ((s.stages?.[i] ?? 0) >= 3 ? STORY[i].steps.length : 0));
       }
@@ -409,7 +451,7 @@ export class Game {
     }
     (g as unknown as { _thinEffectLayer: { _includedOnlyMeshes: number[] } })._thinEffectLayer._includedOnlyMeshes = ids;
   }
-  private baseScale = 1; private ssao = false; private quality = 0; private slow = 0; private tuneT = 0;
+  private tick = 0; private baseScale = 1; private ssao = false; private quality = 0; private slow = 0; private tuneT = 0;
   /** Watches the frame rate and gives up the costliest effects, one step at a time, on a machine that cannot hold it. */
   private tune() {
     if (this.quality >= 3 || !this.running || document.hidden || !document.hasFocus()) { this.slow = 0; this.tuneT = 0; return; }
@@ -433,7 +475,7 @@ export class Game {
           return near;
         };
       }
-      if (this.engine.frameId % 2 && this.running) return; map.resetRefreshCounter();
+      if (this.tick % 2 && this.running) return; map.resetRefreshCounter();
     }
     const s = this.world.sun; s.position.set(x - s.direction.x * 70, -s.direction.y * 70, z - s.direction.z * 70);
   }
@@ -471,8 +513,8 @@ export class Game {
     this.audio.setRegion(this.region.music);
     this.campList = campsFor(this.region); for (const c of this.camps) { c.alive = 0; c.timer = 99; c.cleared = false; }
     p.riding = false; this.syncBeasts(); this.zoneId = '';
-    this.buildNpcs(); this.restock(); this.hud.mapReset(this.world.shapes, tr(this.region.name)); this.syncSide(); this.syncStep();
-    if (!this.guest && this.stage === 0 && !this.prog.seen[ch]) { this.prog.seen[ch] = true; this.narrate(this.story.prologue); }
+    this.buildNpcs(); this.buildChests(); this.restock(); this.hud.mapReset(this.world.shapes, tr(this.region.name)); this.syncSide(); this.syncStep();
+    if (!this.guest && this.stage === 0 && !this.prog.seen[ch]) { this.prog.seen[ch] = true; this.narrate(ch === 0 ? [...intro(), ...this.story.prologue] : this.story.prologue); } // a new game opens with the tale of the Seal and the Watch
     this.hud.toast(`${tr(this.region.name)} · ${tr(this.region.era)}`);
     if (!first) this.audio.portal();
     this.save();
@@ -539,7 +581,7 @@ export class Game {
   /* ---------------- story: scenes, people, clues ---------------- */
   private questHud() {
     const r = this.region, st = this.step, n = this.story.steps.length; const last = this.chapter === REGIONS.length - 1;
-    const era = `${tr('Chapter {0}', 'I II III IV V'.split(' ')[this.chapter])} · ${tr(r.era)}`;
+    const era = `${tr('Chapter {0}', 'I II III IV V VI'.split(' ')[this.chapter])} · ${tr(r.era)}`;
     if (!st) return this.hud.quest(era, tr('Chapter complete'), (last ? tr('The Seal holds. Hunt on for relics, or revisit any age from your bag.') : tr('The chronicle has turned its leaf. Step through the gate on the road to {0}.', tr(REGIONS[this.chapter + 1].name))) + this.sideLine());
     const kills = this.guest ? this.netKills : this.prog.kills[this.chapter];
     this.hud.quest(era, `${tr(r.name)}: ${tr(r.title)} · ${this.stage + 1}/${n}`, (st.kind === 'kill' ? `${st.goal} (${Math.min(kills, st.count)} / ${st.count})` : st.goal) + this.sideLine());
@@ -607,8 +649,8 @@ export class Game {
     const p = this.p; const sh = (b: Beast) => { for (const m of b.meshes) { this.world?.shadow?.addShadowCaster(m, false); this.glow?.addExcludedMesh(m); } };
     if (this.mount) { disposeBeast(this.mount); this.mount = null; }
     if (this.pet) { disposeBeast(this.pet); this.pet = null; }
-    const m = MOUNTS.find((x) => x.id === p.mountId), d = PETS.find((x) => x.id === p.petId);
-    if (m) { this.mount = buildBeast(this.scene, m.spec); this.mount.root.setEnabled(p.riding); sh(this.mount); } else p.riding = false;
+    const fly = this.role === 'ravana', m = fly ? DANDU : MOUNTS.find((x) => x.id === p.mountId), d = PETS.find((x) => x.id === p.petId);
+    if (m) { this.mount = 'spec' in m ? buildBeast(this.scene, m.spec) : buildDandu(this.scene); this.mount.root.setEnabled(p.riding); sh(this.mount); } else p.riding = false;
     if (d) { this.pet = buildBeast(this.scene, d.spec); this.petAt = { x: p.x - 1.5, z: p.z - 1.5, f: p.facing, moving: 0 }; sh(this.pet); }
     this.hud?.mountBtn(!!m);
   }
@@ -622,11 +664,17 @@ export class Game {
   }
   private dismount(cd: number) {
     const p = this.p; if (!p.riding) return;
-    p.riding = false; this.mount?.root.setEnabled(false); this.mountCd = cd; this.burst(this.dust, p.x, 0.4, p.z, 10);
+    p.riding = false; this.mount?.root.setEnabled(false); this.mountCd = cd; this.flyY = 0; this.collide(p, 0.5); this.burst(this.dust, p.x, 0.4, p.z, 10);
   }
   private updateBeasts(dt: number, moving: number) {
     const p = this.p; this.mountCd -= dt;
-    if (this.mount && p.riding) { const r = this.mount.root; r.position.x = p.x; r.position.z = p.z; r.rotation.y = this.rig.root.rotation.y; animateBeast(this.mount, p.animT * 1.3, moving); }
+    const flying = this.flying; this.flyY += ((flying ? DANDU.height : 0) - this.flyY) * Math.min(1, dt * 2.2);
+    if (this.mount && p.riding) {
+      const r = this.mount.root; r.position.x = p.x; r.position.z = p.z; r.rotation.y = this.rig.root.rotation.y;
+      if (flying) { r.position.y = this.flyY + Math.sin(p.animT * 2) * 0.25; const flap = Math.sin(p.animT * 9) * 0.34; const w = (this.mount as Flyer).wings; w[0].rotation.x = flap; w[1].rotation.x = -flap; }
+      else { animateBeast(this.mount, p.animT * 1.3, moving); if (p.leapT > 0) r.position.y = Math.max(0, this.rig.root.position.y - (this.mount.back - 0.42)); } // the horse leaps with its rider
+    }
+    this.updateAlly(dt);
     if (this.pet) {
       const a = this.petAt, tx = p.x - Math.sin(p.facing) * 1.7 - Math.cos(p.facing) * 1.3, tz = p.z - Math.cos(p.facing) * 1.7 + Math.sin(p.facing) * 1.3;
       const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
@@ -700,7 +748,8 @@ export class Game {
   /** Brings the world in line with the current scene: who has something to say, which clue lies waiting, who must be fought. */
   private syncStep() {
     const st = this.step;
-    for (const n of this.npcs) n.mark.setEnabled(false); // the animated objective marker shows who to speak to
+    for (const n of this.npcs) { n.mark.setEnabled(false); const w = n.def.when; n.off = !!w && (this.stage < w[0] || this.stage > w[1]); n.rig.root.setEnabled(!n.off); }
+    this.setRole(st?.as ?? '');
     if (this.clue && (st?.kind !== 'examine' || st.clue !== this.clue.def.id)) { this.clue.mesh.dispose(false, true); this.clue = null; }
     if (st?.kind === 'examine' && !this.clue) {
       const def = this.story.clues.find((c) => c.id === st.clue)!; const s = this.freeSpot(def.x, def.z);
@@ -722,15 +771,15 @@ export class Game {
   private stageEnemies() {
     const st = this.step, r = this.region, p = this.p; if (!st || st.kind === 'talk' || st.kind === 'examine') return;
     if (st.kind === 'kill') {
-      if (this.enemies.some((e) => e.camp === -2 && e.state !== 'dead') || Math.hypot(FIGHT_POS[0][0] - p.x, FIGHT_POS[0][1] - p.z) < 27) return;
+      if (this.enemies.some((e) => e.camp === -2 && e.state !== 'dead') || Math.hypot(this.fightAt[0] - p.x, this.fightAt[1] - p.z) < 27) return;
       const need = st.count - this.prog.kills[this.chapter] + 2;
       for (let i = 0; i < need; i++) {
-        const c = FIGHT_POS[i % FIGHT_POS.length], s = this.freeSpot(c[0] + rand(-3.5, 3.5), c[1] + rand(-3.5, 3.5));
+        const o = FIGHT_OFF[i % FIGHT_OFF.length], s = this.freeSpot(this.fightAt[0] + o[0] + rand(-3.5, 3.5), this.fightAt[1] + o[1] + rand(-3.5, 3.5));
         this.spawnEnemy(r.kinds[[0, 0, 1, 0, 2][i % 5]], s.x, s.z, -2);
       }
       return;
     }
-    const kind = st.kind === 'elite' ? r.elite : r.boss, pos = st.kind === 'elite' ? ELITE_POS : BOSS_POS;
+    const kind = st.enemy ?? (st.kind === 'elite' ? r.elite : r.boss), pos = st.at ?? (st.kind === 'elite' ? ELITE_POS : BOSS_POS);
     if (this.enemies.some((e) => e.kind === kind && e.state !== 'dead')) return;
     this.spawnEnemy(kind, pos.x, pos.z);
     if (st.kind === 'elite') for (let i = 0; i < 3; i++) this.spawnEnemy(r.kinds[i === 2 ? 2 : 0], pos.x + Math.cos(i * 2.1) * 4.5, pos.z + Math.sin(i * 2.1) * 4.5);
@@ -743,7 +792,7 @@ export class Game {
       const st = this.camps[i]; let d = 1e9; for (const t of ts) d = Math.min(d, Math.hypot(t.x - c.x, t.z - c.z));
       if (st.alive <= 0) {
         st.timer += el;
-        if (d < 52 && d > 29 && !(c.once && st.cleared) && (!st.cleared || st.timer > 50)) this.spawnCamp(i);
+        if (!this.duel && d < 52 && d > 29 && !(c.once && st.cleared) && (!st.cleared || st.timer > 50)) this.spawnCamp(i);
       } else if (d > 84) {
         for (let k = this.enemies.length - 1; k >= 0; k--) { const e = this.enemies[k]; if (e.camp === i && e.state !== 'dead') { this.dropShadows(e.rig); disposeRig(e.rig); this.enemies.splice(k, 1); } }
         st.alive = 0; st.timer = 99;
@@ -756,25 +805,23 @@ export class Game {
     const st = this.step; if (!st) return null;
     if (st.kind === 'talk') return this.npcs.find((n) => n.def.id === st.npc) ?? null;
     if (st.kind === 'examine') return this.clue;
-    return st.kind === 'elite' ? ELITE_POS : st.kind === 'boss' ? BOSS_POS : { x: FIGHT_POS[0][0], z: FIGHT_POS[0][1] };
+    return st.kind === 'elite' ? st.at ?? ELITE_POS : st.kind === 'boss' ? st.at ?? BOSS_POS : { x: this.fightAt[0], z: this.fightAt[1] };
   }
 
   /** The marker that stands on the current objective: rings spreading on the ground, a shaft of light, an arrow bobbing above. */
   private makeMarker(): Marker {
     const root = new TransformNode('goal', this.scene);
     const part = (m: Mesh, y: number, alpha: number) => { m.parent = root; m.position.y = y; m.isPickable = false; m.material = this.fxMat(GOLD, alpha); return m; };
-    const rings = [0, 1, 2].map(() => part(MeshBuilder.CreateTorus('goalRing', { diameter: 2, thickness: 0.09, tessellation: 40 }, this.scene), 0.12, 0.8));
+    const d = makeDecal(this.scene, 1, GOLD); d.mesh.parent = root;
     const beam = part(MeshBuilder.CreateCylinder('goalBeam', { height: 14, diameterTop: 0.25, diameterBottom: 0.6, tessellation: 8 }, this.scene), 7, 0.16);
     const arrow = part(MeshBuilder.CreateCylinder('goalArrow', { height: 1.25, diameterTop: 1, diameterBottom: 0, tessellation: 4 }, this.scene), 4, 0.95);
-    root.setEnabled(false); return { root, rings, beam, arrow };
+    root.setEnabled(false); return { root, ring: d.mesh, ringMat: d.mat, beam, arrow };
   }
   private pulse(g: Marker, x: number, z: number, h: number, col: Color3, wide: boolean, dt: number) {
     g.root.position.set(x, 0, z);
-    g.rings.forEach((r, k) => {
-      const ph = (this.time * 0.75 + k / 3) % 1, s = (wide ? 0.9 : 0.6) + ph * (wide ? 2.6 : 1.9); r.scaling.set(s, 1, s);
-      const m = r.material as StandardMaterial; m.alpha = 0.9 * (1 - ph); m.emissiveColor = col;
-    });
-    const bm = g.beam.material as StandardMaterial; bm.emissiveColor = col; bm.alpha = 0.14 + Math.sin(this.time * 4) * 0.06;
+    const s = wide ? 3.4 : 1.9; g.ring.scaling.set(s, 1, s); // a steady rune circle on the ground, turning slowly
+    g.ringMat.setColor3('color', col); g.ringMat.setFloat('time', this.time); g.ringMat.setFloat('alpha', 0.85);
+    const bm = g.beam.material as StandardMaterial; bm.emissiveColor = col; bm.alpha = 0.12;
     g.arrow.position.y = h + 1 + Math.abs(Math.sin(this.time * 3.4)) * 0.6; g.arrow.rotation.y += dt * 2.6; (g.arrow.material as StandardMaterial).emissiveColor = col;
   }
 
@@ -784,7 +831,7 @@ export class Game {
     if (!st) return this.portal ? { x: PORTAL_POS.x, z: PORTAL_POS.z, h: 5.6, foe: false } : null;
     if (st.kind === 'talk') { const n = this.npcs.find((x) => x.def.id === st.npc); return n ? { x: n.x, z: n.z, h: 3, foe: false } : null; }
     if (st.kind === 'examine') return this.clue ? { x: this.clue.x, z: this.clue.z, h: 2.2, foe: false } : null;
-    const want = st.kind === 'elite' ? this.region.elite : st.kind === 'boss' ? this.region.boss : '';
+    const want = st.kind === 'elite' ? st.enemy ?? this.region.elite : st.kind === 'boss' ? st.enemy ?? this.region.boss : '';
     let best: Enemy | null = null, bd = 1e9;
     for (const e of this.enemies) {
       if (e.state === 'dead' || (want && e.kind !== want)) continue;
@@ -809,7 +856,105 @@ export class Game {
     const next = this.step;
     if (next && (next.kind === 'elite' || next.kind === 'boss')) { this.announce(next.toast); if (next.kind === 'boss') { this.shake = 0.8; this.audio.slam(); } }
     if (!next && ch < REGIONS.length - 1) { this.prog.unlocked = Math.max(this.prog.unlocked, ch + 1); this.announce(tr('Chapter complete. A gate opens to {0}', tr(REGIONS[ch + 1].name))); }
-    this.syncStep(); this.save();
+    this.syncStep(); this.save(); this.stepCut();
+  }
+
+  /** Every objective opens with its own comic panels, drawn at the place it sends the hero to. */
+  private stepCut() {
+    const at = this.stage, ch = this.chapter, texts = cutFor(ch, at); if (!texts.length) return;
+    const show = () => {
+      if (this.stage !== at || this.chapter !== ch || this.p.dead) return;
+      if (this.dlg) { setTimeout(show, 600); return; }
+      const o = this.objective(); this.cutView = o ? [o.x, 2, o.z, 26, 1.18, at % 2 ? 0.6 : -0.6] : null;
+      this.say(this.asNarration(texts, at).map((l) => ({ ...l, shot: o ? -1 : l.shot })));
+    };
+    setTimeout(show, 1100);
+  }
+  private cutView: number[] | null = null;
+  private get fightAt() { const f = FIGHT_AT[this.chapter] ?? FIGHT_AT[0]; return [f[0] + roadX(this.chapter, f[1]), f[1]]; } // beside this chapter's road
+  private chests: Chest[] = [];
+
+  /** Treasure chests: a random set of places each time a map is entered; the ones this hero has opened stay gone. */
+  private buildChests() {
+    for (const c of this.chests) { c.mesh.dispose(); c.glow.dispose(false, true); } this.chests.length = 0;
+    const pool = CHEST_SPOTS.map((s, i) => ({ s, i })).filter((c) => !this.prog.chests.includes(`${this.chapter}:${c.i}`));
+    for (let k = pool.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [pool[k], pool[j]] = [pool[j], pool[k]]; }
+    const base = prop('chest_gold');
+    for (const { s, i } of pool.slice(0, 9)) {
+      const at = this.freeSpot(s[0] + rand(-3, 3), s[1] + rand(-3, 3)); if (inSafe(at.x, at.z)) continue;
+      const royal = s[2], k = royal ? 1.5 : 1.05;
+      const mesh: AbstractMesh = base ? base.createInstance('chest') : MeshBuilder.CreateBox('chest', { width: 1.3, height: 0.9, depth: 0.9 }, this.scene);
+      mesh.position.set(at.x, base ? 0 : 0.45 * k, at.z); mesh.scaling.setAll(k); mesh.rotation.y = rand(0, 6.28); mesh.isPickable = false;
+      const glow = MeshBuilder.CreateCylinder('chestGlow', { height: 4.5, diameterTop: 0.05, diameterBottom: 0.7 * k, tessellation: 8 }, this.scene);
+      glow.position.set(at.x, 2.6, at.z); glow.isPickable = false; glow.material = this.fxMat(royal ? new Color3(0.8, 0.5, 1) : GOLD, 0.16);
+      const col = { x: at.x, z: at.z, r: 0.85 * k }; this.world.colliders.push(col);
+      this.chests.push({ id: `${this.chapter}:${i}`, mesh, glow, x: at.x, z: at.z, royal, open: false, col });
+    }
+  }
+  private openChest(c: Chest) {
+    const p = this.p, il = p.level + this.chapter; c.open = true; this.prog.chests.push(c.id);
+    this.audio.coin(); this.audio.quest(); this.burst(this.sparks, c.x, 1, c.z, 26); this.ring(c.x, c.z, 0.5, c.royal ? 6 : 4, GOLD, 0.5);
+    for (let k = 0; k < (c.royal ? 3 : 1); k++) this.drop('gold', c.x, c.z, Math.round(rand(14, 30) * (1 + p.level * 0.3)));
+    if (c.royal || Math.random() < 0.5) this.drop('potion', c.x, c.z, 1);
+    const items = c.royal ? [genItem(il + 1, 2, 3), genItem(il + 1, 1, 2), genItem(il, 0, 1)] : Math.random() < 0.7 ? [genItem(il, 0, 2)] : [genItem(il, 0, 1), genItem(il, 0, 1)];
+    items.forEach((it, k) => this.drop('item', c.x, c.z, 0, it, k, items.length));
+    this.hud.toast(tr(c.royal ? 'A royal chest! Treasure spills out' : 'You open the chest'));
+    c.glow.setEnabled(false); const cols = this.world.colliders, at = cols.indexOf(c.col); if (at >= 0) cols.splice(at, 1);
+    setTimeout(() => c.mesh.setEnabled(false), 900); this.save();
+  }
+
+  /** Nobody in sight: each kind keeps itself busy in its own way around the place it guards. */
+  private wander(e: Enemy, dt: number) {
+    const pos = e.rig.root.position, def = e.def; e.wt -= dt;
+    const kind = def.boss ? 4 : def.elite ? 3 : def.look.ghost ? 2 : def.ranged ? 1 : 0;
+    if (e.wt <= 0) { // [how far it roams, shortest and longest spell, how often it just stands and looks about]
+      const [reach, lo, hi, rest] = [[5.5, 2, 4.5, 0.3], [4, 3, 6, 0.5], [7, 1.2, 2.6, 0.05], [3.5, 3, 6, 0.4], [0, 2.5, 5, 1]][kind];
+      e.wt = rand(lo, hi);
+      if (Math.random() < rest) { e.wx = pos.x; e.wz = pos.z; e.wf = rand(0, 6.28); }
+      else { const a = rand(0, 6.28), r = rand(reach * 0.3, reach); e.wx = e.homeX + Math.cos(a) * r; e.wz = e.homeZ + Math.sin(a) * r; if (inSafe(e.wx, e.wz)) { e.wx = e.homeX; e.wz = e.homeZ; } }
+    }
+    const dx = e.wx - pos.x, dz = e.wz - pos.z, d = Math.hypot(dx, dz); let want = e.wf;
+    if (d > 0.5) {
+      const sp = def.speed * (kind === 2 ? 0.5 : kind === 3 ? 0.3 : 0.38);
+      pos.x += (dx / d) * sp * dt; pos.z += (dz / d) * sp * dt; e.moving = kind === 2 ? 1 : 0.6; want = e.wf = Math.atan2(dx, dz);
+    }
+    let turn = want - e.rig.root.rotation.y; while (turn > Math.PI) turn -= 2 * Math.PI; while (turn < -Math.PI) turn += 2 * Math.PI;
+    e.rig.root.rotation.y += turn * Math.min(1, dt * 3.5);
+  }
+  /** The camera distance the player has chosen with the mouse wheel. */
+  private zoom = 30;
+
+  /** Puts the hero into (or out of) a legend's shoes: the look changes, the Dandu Monara waits for Ravana, Hanuman stands with Rama. */
+  private setRole(role: Role | '') {
+    if (role === this.role) return;
+    this.role = role; this.p.riding = false; this.flyY = 0; this.buildPlayer(); this.castShadows(this.rig); this.syncBeasts();
+    for (const r of this.remotes.values()) if (r.rig) this.remoteBody(r); // allies change with the tale too
+    if (this.ally) { this.dropShadows(this.ally.rig); disposeRig(this.ally.rig); this.ally = null; }
+    this.duel = role === 'rama';
+    if (this.duel) { // the field is cleared for the last day of the war
+      for (const e of this.enemies) { this.dropShadows(e.rig); disposeRig(e.rig); } this.enemies.length = 0; for (const c of this.camps) { c.alive = 0; c.timer = 0; }
+      const rig = buildHumanoid(this.scene, { skin: new Color3(0.95, 0.55, 0.2), cloth: new Color3(0.7, 0.3, 0.08), metal: new Color3(0.9, 0.7, 0.3), weapon: 'none', cape: true, model: 'Barbarian', show: ['Barbarian_Cape'], tint: new Color3(1, 0.6, 0.25) });
+      rig.root.scaling.setAll(1.3); this.castShadows(rig); this.ally = { rig, x: this.p.x - 2, z: this.p.z - 2, t: 0, cd: 0, atk: -1 };
+    }
+    if (role === 'ravana') this.hud.toast(tr('You are Ravana, King of Lanka. Press Z to board the Dandu Monara and fly.'));
+    else if (role === 'rama') this.hud.toast(tr('The tale turns. You are Rama, and Hanuman fights at your side.'));
+  }
+  private get flying() { return this.p.riding && this.role === 'ravana'; }
+  /** Hanuman, when he fights beside the player: he runs down the nearest foe and strikes it, and otherwise keeps close. */
+  private updateAlly(dt: number) {
+    const a = this.ally; if (!a) return; const p = this.p; a.t += dt; a.cd -= dt; if (a.atk >= 0) { a.atk += dt; if (a.atk > 0.45) a.atk = -1; }
+    if (Math.hypot(a.x - p.x, a.z - p.z) > 34) { a.x = p.x - 2; a.z = p.z - 2; }
+    let best: Enemy | null = null, bd = 18;
+    for (const e of this.enemies) {
+      if (e.state === 'dead') continue; const ep = e.rig.root.position, d = Math.hypot(ep.x - a.x, ep.z - a.z);
+      if (d < bd && Math.hypot(ep.x - p.x, ep.z - p.z) < 24) { bd = d; best = e; }
+    }
+    const tx = best ? best.rig.root.position.x : p.x - 2.2, tz = best ? best.rig.root.position.z : p.z - 2.2, dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz), reach = best ? 1.6 + best.def.scale : 1.2;
+    let moving = 0;
+    if (d > reach) { const sp = Math.min(d * 3, 9.5); a.x += (dx / d) * sp * dt; a.z += (dz / d) * sp * dt; moving = 1; }
+    else if (best && a.cd <= 0 && !this.guest) { a.cd = 1.1; a.atk = 0; this.hitEnemy(best, Math.round(this.dmg * 0.6), 0.6); this.burst(this.dust, tx, 1, tz, 8); }
+    if (d > 0.2) a.rig.root.rotation.y = Math.atan2(dx, dz);
+    a.rig.root.position.set(a.x, 0, a.z); animateRig(a.rig, a.t, moving, a.atk);
   }
 
   /** A talk or an examination was read to the end. Guests ask the host to move the story on. */
@@ -821,7 +966,7 @@ export class Game {
   private onKill(e: Enemy) {
     const st = this.step, r = this.region; if (!st) return;
     if (st.kind === 'kill') { if (++this.prog.kills[this.chapter] >= st.count) this.advance(); else { this.questHud(); } }
-    else if ((st.kind === 'elite' && e.kind === r.elite) || (st.kind === 'boss' && e.kind === r.boss)) this.advance();
+    else if ((st.kind === 'elite' && e.kind === (st.enemy ?? r.elite)) || (st.kind === 'boss' && e.kind === (st.enemy ?? r.boss))) this.advance();
   }
 
   private say(lines: { who: string; role: string; text: string; cine?: boolean; shot?: number }[], done?: () => void) {
@@ -849,7 +994,7 @@ export class Game {
     const st = this.step, d = n.def;
     if (st?.kind !== 'talk' || st.npc !== d.id) return this.say([{ who: d.name, role: d.role, text: d.idle }]);
     const at = this.stage, last = at === this.story.steps.length - 1, ch = this.chapter;
-    const lines: { who: string; role: string; text: string; cine?: boolean; shot?: number }[] = st.lines.map((l) => (l.who ? { who: this.custom.name, role: tr(this.cls.name), text: l.text } : { who: d.name, role: d.role, text: l.text }));
+    const lines: { who: string; role: string; text: string; cine?: boolean; shot?: number }[] = st.lines.map((l) => (l.who ? { who: this.role ? tr(ROLE_NAME[this.role][0]) : this.custom.name, role: this.role ? tr(ROLE_NAME[this.role][1]) : tr(this.cls.name), text: l.text } : { who: d.name, role: d.role, text: l.text }));
     if (last) lines.push(...this.asNarration(this.story.epilogue, 3)); // the chronicle carries the tale on to the next age
     this.say(lines, () => {
       this.finishScene(at);
@@ -859,7 +1004,8 @@ export class Game {
 
   private examine() {
     const c = this.clue; if (!c) return; const at = this.stage;
-    this.say(c.def.text.map((text) => ({ who: tr('You examine {0}', c.def.name), role: '', text })), () => this.finishScene(at));
+    const st = this.step; const told = st?.kind === 'examine' && st.cine ? this.asNarration(c.def.text, 2) : c.def.text.map((text) => ({ who: tr('You examine {0}', c.def.name), role: '', text }));
+    this.say(told, () => this.finishScene(at));
   }
 
   /** Per frame: the dialogue keys, the nearby person or clue, and the little gestures that make them look alive. */
@@ -883,14 +1029,17 @@ export class Game {
       return;
     }
     if (p.dead) return this.hud.prompt(null);
-    const npc = this.npcs.find((n) => Math.hypot(n.x - p.x, n.z - p.z) < 3.4);
+    const npc = this.npcs.find((n) => !n.off && Math.hypot(n.x - p.x, n.z - p.z) < 3.4);
     const clue = this.clue && Math.hypot(this.clue.x - p.x, this.clue.z - p.z) < 3.4 ? this.clue : null;
     const trade = !npc && !clue && v && Math.hypot(v.x - p.x, v.z - p.z) < 3.8 ? v : null;
     const st = this.stable, groom = !npc && !clue && !trade && st && Math.hypot(st.x - p.x, st.z - p.z) < 3.8 ? st : null;
     const horse = !npc && !clue && this.lost && Math.hypot(HORSE_POS.x - p.x, HORSE_POS.z - p.z) < 4
       && !this.enemies.some((e) => e.state !== 'dead' && Math.hypot(e.rig.root.position.x - HORSE_POS.x, e.rig.root.position.z - HORSE_POS.z) < 13);
-    this.hud.prompt(npc ? tr('Talk to {0}', npc.def.name) : clue ? tr('Examine {0}', clue.def.name) : trade && !this.hud.shopOpen ? tr('Trade with {0}', trade.name)
+    const chest = !npc && !clue && !trade && !groom && !horse ? this.chests.find((c) => !c.open && Math.hypot(c.x - p.x, c.z - p.z) < 3.2) : undefined;
+    for (const c of this.chests) if (!c.open) c.glow.rotation.y += dt * 1.5;
+    this.hud.prompt(chest ? tr('Open the chest') : npc ? tr('Talk to {0}', npc.def.name) : clue ? tr('Examine {0}', clue.def.name) : trade && !this.hud.shopOpen ? tr('Trade with {0}', trade.name)
       : groom && !this.hud.stableOpen ? tr('Talk to {0}', groom.name) : horse ? tr('Calm the horse') : null);
+    if (chest && (inp.consume('KeyT') || inp.consume('Enter'))) { this.openChest(chest); return; }
     if ((npc || clue || trade || groom || horse) && (inp.consume('KeyT') || inp.consume('Enter'))) {
       if (npc) this.talkTo(npc); else if (clue) this.examine(); else if (trade) { this.audio.coin(); this.hud.toggleShop(); } else if (groom) this.talkStable(); else this.calmHorse();
     }
@@ -929,8 +1078,11 @@ export class Game {
     const e: Enemy = {
       id: id || this.nextEnemyId++, kind, def, rig, hp, maxHp: hp, dmg: def.dmg * (1 + 0.55 * tier), state: 'idle', t: 0, cd: rand(0, 0.6), stun: 0,
       special: 4, spIdx: 0, flash: 0, animT: rand(0, 5), atk: -1, moving: 0, bar: bg, camp, dieT: 0, enraged: false, dirX: 0, dirZ: 1, hitSet: new Set(),
-      cast: null, fx: 0, fz: 0, tx: 0, tz: 0, dur: 1, homeX: x, homeZ: z, nx: x, nz: z, nr: 0, seen: 0,
+      cast: null, fx: 0, fz: 0, tx: 0, tz: 0, dur: 1, homeX: x, homeZ: z, nx: x, nz: z, nr: 0, seen: 0, tt: rand(1.5, 4), n: 0, veil: 0, wx: x, wz: z, wf: rig.root.rotation.y, wt: rand(0, 3),
     };
+    if (def.boss || def.elite) { // great foes stand in rising fire the colour of their eyes; it flares when they are enraged
+      const a = makeAura(this.scene, (def.look.eyes ?? RED).scale(0.8).add(new Color3(0.2, 0.05, 0))); a.mesh.parent = rig.root; e.aura = a.mat;
+    }
     this.enemies.push(e);
     return e;
   }
@@ -972,9 +1124,8 @@ export class Game {
     this.hud.float(v.x * s, v.y * s, text, cls);
   }
   private addHazard(x: number, z: number, r: number, t: number, dmg: number, friendly: boolean, color = new Color3(1, 0.15, 0.05)) {
-    const mesh = MeshBuilder.CreateDisc('tele', { radius: r, tessellation: 40 }, this.scene);
-    mesh.rotation.x = Math.PI / 2; mesh.position.set(x, 0.09, z); mesh.material = this.fxMat(color, 0.3); mesh.isPickable = false;
-    this.hazards.push({ mesh, x, z, r, t, dmg, friendly, color });
+    const { mesh, mat } = makeDecal(this.scene, 0, color); mesh.position.x = x; mesh.position.z = z; mesh.scaling.set(r, 1, r);
+    this.hazards.push({ mesh, mat, x, z, r, t, t0: Math.max(0.05, t), dmg, friendly, color });
   }
   private addShot(x: number, z: number, vx: number, vz: number, life: number, dmg: number, r: number, color: Color3, o: { friendly?: boolean; cosmetic?: boolean; pierce?: boolean; trail?: boolean } = {}) {
     const mesh = MeshBuilder.CreateSphere('shot', { diameter: Math.max(0.3, r * 0.9), segments: 6 }, this.scene);
@@ -992,6 +1143,7 @@ export class Game {
 
   /* ---------------- weather: every part of the map has its own sky ---------------- */
   private buildWeather() {
+    this.mist = makeMist(this.scene);
     const rain = (this.rain = new ParticleSystem('rain', this.low ? 500 : 1700, this.scene)); rain.particleTexture = this.flare; rain.emitter = new Vector3(0, 0, 0);
     rain.minEmitBox = new Vector3(-32, 16, -24); rain.maxEmitBox = new Vector3(32, 20, 32);
     rain.direction1 = new Vector3(-0.1, -1, 0.02); rain.direction2 = new Vector3(-0.17, -1, 0.08); rain.minEmitPower = 30; rain.maxEmitPower = 38; rain.gravity = Vector3.Zero();
@@ -1021,6 +1173,10 @@ export class Game {
     const k = Math.min(1, dt * 0.9), wx = this.wx, sc = this.scene;
     (this.rain.emitter as Vector3).set(this.camTarget.x, 0, this.camTarget.z); (this.motes.emitter as Vector3).set(this.camTarget.x, 0, this.camTarget.z);
     sc.fogDensity += (Math.min(0.032, r.fog * wx.fog) - sc.fogDensity) * k;
+    // ground mist: thick in fog and in the marsh, a breath of it in rain and under the earth, a trace elsewhere
+    const mist = this.mist, want = Math.min(1, Math.max(zone.id === 'marsh' ? 0.6 : zone.id === 'vault' ? 0.5 : zone.id === 'jungle' ? 0.3 : 0.08, (wx.fog - 1) * 0.9, wx.rain > 0 ? 0.35 : 0));
+    mist.density += (want - mist.density) * k; const mc = new Color3(Math.min(1, sc.fogColor.r * 1.6 + 0.2), Math.min(1, sc.fogColor.g * 1.6 + 0.22), Math.min(1, sc.fogColor.b * 1.6 + 0.25));
+    mist.sheets.forEach((s, i) => { s.position.x = this.camTarget.x; s.position.z = this.camTarget.z; s.setEnabled(mist.density > 0.02); mist.mats[i].setFloat('density', mist.density * (this.low ? 0.7 : 1)); mist.mats[i].setColor3('color', mc); });
     this.rain.emitRate += (wx.rain * (this.low ? 0.35 : 1) - this.rain.emitRate) * k;
     if (wx.bolt) { this.boltT -= dt; if (this.boltT <= 0) { this.boltT = rand(4, 11); this.flash = 1; setTimeout(() => { if (this.running) this.audio.slam(); }, 400); } }
     this.flash = Math.max(0, this.flash - dt * 3.2);
@@ -1061,8 +1217,10 @@ export class Game {
   private hitEnemy(e: Enemy, amount: number, knock: number) {
     if (e.state === 'dead') return;
     const crit = Math.random() * 100 < this.crit;
-    const dmg = Math.max(1, Math.round(amount * (crit ? 2 : 1) * (this.p.buff > 0 ? 1.35 : 1)));
+    const full = Math.max(1, Math.round(amount * (crit ? 2 : 1) * (this.p.buff > 0 ? 1.35 : 1)));
     const pos = e.rig.root.position;
+    const dmg = this.guest ? full : this.guard(e, full);
+    if (dmg < full && e.def.trait !== 'stone') { this.floatAt(pos.x, 2.8 * e.def.scale, pos.z, tr(dmg ? 'Blocked' : 'Miss'), 'dmg'); if (!dmg) return; }
     e.flash = 0.1; for (const m of e.rig.meshes) { m.renderOverlay = true; m.overlayColor = Color3.White(); m.overlayAlpha = 0.65; }
     this.floatAt(pos.x, 2.2 * e.def.scale, pos.z, String(dmg) + (crit ? '!' : ''), crit ? 'crit' : 'dmg');
     if (crit) this.audio.crit(); else this.audio.hit();
@@ -1070,7 +1228,7 @@ export class Game {
     if (!e.def.look.ghost) this.burst(this.blood, pos.x, 1.2 * e.def.scale, pos.z, crit ? 10 : 5);
     if (crit) this.shake = Math.max(this.shake, 0.12);
     if (this.guest) { this.net!.send({ t: 'hit', id: e.id, d: dmg, k: knock, x: this.p.x, z: this.p.z }); e.hp = Math.max(1, e.hp - dmg); this.showBar(e); }
-    else this.applyDamage(e, dmg, knock, this.p.x, this.p.z);
+    else this.applyDamage(e, dmg, knock, this.p.x, this.p.z, true);
   }
 
   private showBar(e: Enemy) {
@@ -1079,8 +1237,11 @@ export class Game {
   }
 
   /** Host only. */
-  private applyDamage(e: Enemy, dmg: number, knock: number, fromX: number, fromZ: number) {
+  private applyDamage(e: Enemy, dmg: number, knock: number, fromX: number, fromZ: number, guarded = false) {
     if (e.state === 'dead') return;
+    if (!guarded) dmg = this.guard(e, dmg);
+    if (dmg <= 0) return;
+    const T = e.def.trait; if (T === 'regen') e.tt = 4; else if (T === 'stone') knock = 0;
     e.hp -= dmg; const pos = e.rig.root.position;
     if (e.state === 'idle') e.state = 'chase';
     if (!e.def.boss && knock > 0 && e.state !== 'charge' && e.state !== 'pounce') {
@@ -1090,11 +1251,98 @@ export class Game {
     if (e.hp <= 0) this.kill(e);
   }
 
+  /** Host: what an enemy's own defence leaves of a blow. A faded wraith takes nothing, stone skin dulls it, a shield may turn it. */
+  private guard(e: Enemy, dmg: number): number {
+    const T = e.def.trait;
+    if (T === 'phase' && e.veil > 0) return 0;
+    if (T === 'stone') return Math.ceil(dmg * 0.55);
+    if (T === 'shield' && e.state !== 'windup' && e.state !== 'cast' && e.stun <= 0 && Math.random() < 0.4) return Math.ceil(dmg * 0.15);
+    return dmg;
+  }
+  private setVeil(e: Enemy, v: number) { for (const m of e.rig.meshes) m.visibility = v; }
+
+  /** The signature move of an enemy kind, tried while it hunts. True when it has taken this frame over. */
+  private traitMove(e: Enemy, tg: Target, dist: number, dx: number, dz: number, dt: number, speed: number): boolean {
+    const pos = e.rig.root.position;
+    const cast = (t: number) => { e.state = 'cast'; e.cast = null; e.t = t; e.atk = 0.3; };
+    switch (e.def.trait) {
+      case 'blink':
+        if (e.tt <= 0 && dist > 4 && dist < 15) {
+          e.tt = 5; this.burst(this.sparks, pos.x, 1.2, pos.z, 10); pos.x = tg.x + dx * 1.7; pos.z = tg.z + dz * 1.7; this.collide(pos, 0.5);
+          this.ring(pos.x, pos.z, 0.4, 2.6, new Color3(0.5, 1, 0.8), 0.3); e.rig.root.rotation.y = Math.atan2(-dx, -dz); e.cd = Math.max(e.cd, 0.45); return true;
+        }
+        break;
+      case 'lunge': if (e.tt <= 0 && dist > 4.5 && dist < 9) { e.tt = 5; e.state = 'chargeWind'; e.t = 0.35; return true; } break;
+      case 'flank': // between blows it runs a circle round its prey instead of standing in front of it
+        if (e.cd > 0.15 && dist > 2 && dist < 8) { const side = e.n % 2 ? 1 : -1; pos.x += (-dz * side + dx * 0.15) * speed * 1.25 * dt; pos.z += (dx * side + dz * 0.15) * speed * 1.25 * dt; e.moving = 1; return true; }
+        break;
+      case 'skirmish': if (e.tt > 3.4) { pos.x -= dx * speed * 1.2 * dt; pos.z -= dz * speed * 1.2 * dt; e.moving = 1; return true; } break;
+      case 'wail':
+        if (dist < 3.6) { if (e.cd <= 0) { e.cd = e.def.atkCd * 1.6; cast(0.8); this.enemyHazard(pos.x, pos.z, 3.8, 0.8, e.dmg * 1.2, true); this.audio.roar(); } return true; }
+        break;
+      case 'bomb': if (e.tt <= 0 && dist > 4 && dist < 11) { e.tt = 6; cast(0.5); this.enemyHazard(tg.x, tg.z, 3.4, 1.25, e.dmg * 1.6, true); return true; } break;
+      case 'heal':
+        if (e.tt <= 0) {
+          e.tt = 1; let best: Enemy | null = null, low = 0.8;
+          for (const o of this.enemies) {
+            if (o === e || o.state === 'dead' || o.hp / o.maxHp >= low) continue;
+            const op = o.rig.root.position; if (Math.hypot(op.x - pos.x, op.z - pos.z) < 12) { best = o; low = o.hp / o.maxHp; }
+          }
+          if (best) {
+            const op = best.rig.root.position, heal = Math.round(best.maxHp * 0.3); e.tt = 4.5; best.hp = Math.min(best.maxHp, best.hp + heal); this.showBar(best);
+            this.floatAt(op.x, 2.4 * best.def.scale, op.z, `+${heal}`, 'heal'); this.ring(op.x, op.z, 0.4, 3, new Color3(0.4, 1, 0.5), 0.5); cast(0.6); return true;
+          }
+        }
+        break;
+    }
+    return false;
+  }
+
+  /** A ranged enemy looses: each kind has its own missile. */
+  private traitShot(e: Enemy, tg: Target, dx: number, dz: number) {
+    const pos = e.rig.root.position, d = e.dmg, base = Math.atan2(dx, dz); this.audio.arrow();
+    switch (e.def.trait) {
+      case 'lob': this.enemyHazard(tg.x, tg.z, 2.4, 0.85, d * 1.2, true); break;
+      case 'boulder': this.enemyHazard(tg.x, tg.z, 3.8, 1.3, d * 1.5, true); break;
+      case 'rain': for (let k = 0; k < 3; k++) this.enemyHazard(tg.x + (k ? rand(-3.5, 3.5) : 0), tg.z + (k ? rand(-3.5, 3.5) : 0), 2, 0.9 + k * 0.25, d, true); break;
+      case 'fan': for (let k = -1; k <= 1; k++) this.enemyShot(pos.x, pos.z, Math.sin(base + k * 0.24), Math.cos(base + k * 0.24), d * 0.8); break;
+      case 'snipe': this.enemyShot(pos.x, pos.z, dx, dz, d * 1.8, 30); break;
+      case 'salvo': this.enemyShot(pos.x, pos.z, dx, dz, d * 0.6, 17); if (++e.n % 3) { e.state = 'windup'; e.t = 0.16; } break;
+      case 'poison': this.enemyShot(pos.x, pos.z, dx, dz, d * 0.7); this.enemyHazard(tg.x, tg.z, 2.2, 1.6, d * 0.7, true); break;
+      default: this.enemyShot(pos.x, pos.z, dx, dz, d);
+    }
+  }
+
+  /** A melee enemy's blow lands: each kind strikes in its own way. */
+  private traitStrike(e: Enemy, tg: Target, dist: number, targets: Target[]) {
+    const pos = e.rig.root.position, def = e.def, T = def.trait, rot = e.rig.root.rotation.y; let dmg = e.dmg * rand(0.85, 1.15);
+    this.audio.swing();
+    if (T === 'quake') { this.enemyHazard(pos.x + Math.sin(rot) * 2.2, pos.z + Math.cos(rot) * 2.2, 3, 0.55, e.dmg * 1.3, true); return; }
+    this.addArc(pos.x, pos.z, rot, def.range * 0.4, def.range + 0.6, 0.9, new Color3(1, 0.3, 0.2), 0.16);
+    if (T === 'skirmish') e.tt = 4.6; else if (T === 'flank') e.n++;
+    if (T === 'brute') {
+      this.shake = Math.max(this.shake, 0.2); this.ring(pos.x, pos.z, 0.6, def.range + 1.6, new Color3(1, 0.5, 0.2), 0.3);
+      for (const t of targets) if (Math.hypot(t.x - pos.x, t.z - pos.z) <= def.range + 1.4) this.hurtTarget(t.id, dmg * 1.7);
+      return;
+    }
+    if (T === 'rally') {
+      let n = 0; for (const o of this.enemies) { const op = o.rig.root.position; if (o !== e && o.state !== 'dead' && Math.hypot(op.x - pos.x, op.z - pos.z) < 8) n++; }
+      dmg *= 1 + Math.min(4, n) * 0.18;
+    } else if (T === 'ambush' && e.n++ === 0) dmg *= 2;
+    if (dist > def.range + 0.7) return;
+    this.hurtTarget(tg.id, dmg);
+    if (T === 'leech' && e.hp < e.maxHp) {
+      const heal = Math.round(e.maxHp * 0.08); e.hp = Math.min(e.maxHp, e.hp + heal); this.showBar(e);
+      this.floatAt(pos.x, 2.4 * def.scale, pos.z, `+${heal}`, 'heal'); this.ring(pos.x, pos.z, 0.4, 2.4, new Color3(0.4, 1, 0.5), 0.4);
+    }
+  }
+
   /** Host only. */
   private kill(e: Enemy) {
     const pos = e.rig.root.position;
     if (e.camp >= 0) { const c = this.camps[e.camp]; if (--c.alive <= 0) { c.cleared = true; c.timer = 0; } }
     this.net?.send({ t: 'die', id: e.id, x: pos.x, z: pos.z });
+    if (e.def.trait === 'burst') this.enemyHazard(pos.x, pos.z, 3.2, 1, e.dmg * 1.5, true);
     this.deathFx(e); this.onKill(e);
   }
 
@@ -1145,7 +1393,7 @@ export class Game {
   private freeDrop(d: Drop) { d.mesh.dispose(); for (const m of d.extras) m.dispose(false, true); d.label?.remove(); }
 
   private hurtPlayer(raw: number) {
-    const p = this.p; if (p.invuln > 0 || p.dead || !this.running || inSafe(p.x, p.z)) return;
+    const p = this.p; if (p.invuln > 0 || p.dead || !this.running || inSafe(p.x, p.z) || this.dlg?.lines[this.dlg.i]?.cine) return;
     const dmg = Math.max(1, Math.round(raw * (100 / (100 + this.armor * 3)) * (1 - this.pas('iron'))));
     p.hp -= dmg; this.shake = Math.max(this.shake, 0.25); this.audio.hurt();
     this.floatAt(p.x, 2.6, p.z, `-${dmg}`, 'hurt'); this.burst(this.blood, p.x, 1.4, p.z, 6);
@@ -1330,19 +1578,22 @@ export class Game {
       if (p.leapT > 0) {
         p.leapT -= dt; const k = clamp(1 - p.leapT / 0.45, 0, 1);
         p.x = p.leapFX + (p.leapTX - p.leapFX) * k; p.z = p.leapFZ + (p.leapTZ - p.leapFZ) * k;
-        this.rig.root.position.y = Math.sin(k * Math.PI) * 3.2;
+        const arc = Math.sin(k * Math.PI) * 3.2, m = p.riding ? this.mount : null; // a mounted hero stays in the saddle: the horse makes the leap
+        if (m && !this.flying) m.root.position.y = arc;
+        this.rig.root.position.y = m ? m.back - 0.42 + (this.flying ? m.root.position.y + arc * 0.3 : arc) : arc;
         if (p.leapT <= 0) {
-          this.rig.root.position.y = 0; this.collide(p, 0.5);
+          if (m && !this.flying) m.root.position.y = 0;
+          this.rig.root.position.y = m ? m.back - 0.42 + (this.flying ? m.root.position.y : 0) : 0; this.collide(p, 0.5);
           this.areaHit(p.x, p.z, p.leapR, this.dmg * p.leapMult, 1.5);
           this.ring(p.x, p.z, 0.6, p.leapR + 0.4, new Color3(1, 0.7, 0.3), 0.35); this.burst(this.dust, p.x, 0.4, p.z, 24); this.audio.slam(); this.shake = 0.45;
         }
       } else if (p.rollT > 0) {
         p.rollT -= dt; p.x += p.rollX * 24 * dt; p.z += p.rollZ * 24 * dt; moving = 1; this.collide(p, 0.5);
       } else if (mv.len > 0.08) {
-        const sp = this.cls.speed * (1 + this.pas('swift')) * (p.atk >= 0 ? 0.5 : 1) * (p.riding ? MOUNTS.find((m) => m.id === p.mountId)?.speed ?? 1 : 1) * mv.len;
+        const sp = this.cls.speed * (1 + this.pas('swift')) * (p.atk >= 0 ? 0.5 : 1) * (p.riding ? (this.flying ? DANDU.speed : MOUNTS.find((m) => m.id === p.mountId)?.speed ?? 1) : 1) * mv.len;
         p.x += (mv.x / mv.len) * sp * dt; p.z += (mv.y / mv.len) * sp * dt; moving = mv.len;
         if (p.atk < 0 && p.whirlT <= 0) p.facing = Math.atan2(mv.x, mv.y);
-        this.collide(p, 0.5);
+        if (this.flying) { p.x = clamp(p.x, -BOUND, BOUND); p.z = clamp(p.z, ZMIN, BOUND); } else this.collide(p, 0.5);
         this.stepT -= dt * mv.len; if (this.stepT <= 0) { this.stepT = 0.29; this.audio.step_(); }
       }
 
@@ -1362,7 +1613,7 @@ export class Game {
     // player visuals
     p.animT += dt * (0.6 + moving * 0.6);
     const root = this.rig.root; root.position.x = p.x; root.position.z = p.z;
-    if (p.leapT <= 0) root.position.y = p.riding && this.mount ? this.mount.back - 0.42 : 0;
+    if (p.leapT <= 0) root.position.y = p.riding && this.mount ? this.mount.back - 0.42 + (this.flying ? this.mount.root.position.y : 0) : 0;
     let dr = p.facing - root.rotation.y; while (dr > Math.PI) dr -= 2 * Math.PI; while (dr < -Math.PI) dr += 2 * Math.PI;
     root.rotation.y += dr * Math.min(1, dt * (p.whirlT > 0 ? 60 : 18));
     animateRig(this.rig, p.animT, p.dead || p.riding ? 0 : moving, p.whirlT > 0 ? 0.35 : p.atk, p.dead);
@@ -1383,15 +1634,17 @@ export class Game {
 
     // camera
     const cam = this.camera;
-    cam.alpha = -Math.PI / 2; cam.beta = 0.78;
-    cam.radius = clamp(cam.radius + inp.wheel * 2, 18, 40);
+    // mouse wheel: zoom in close on the hero or out over the field; the view eases to the chosen distance and tilts lower as it nears
+    this.zoom = clamp(this.zoom + inp.wheel * 2.5, 13, 40);
+    cam.radius += (this.zoom - cam.radius) * Math.min(1, dt * 8);
+    cam.alpha = -Math.PI / 2; cam.beta = 0.78 + clamp((22 - cam.radius) / 9, 0, 1) * 0.2;
     const f = Math.min(1, dt * 7);
     this.camTarget.x += (p.x - this.camTarget.x) * f; this.camTarget.z += (p.z + 1 - this.camTarget.z) * f;
     this.shake = Math.max(0, this.shake - dt * 1.6);
     cam.target.set(this.camTarget.x + rand(-1, 1) * this.shake, 1 + rand(-1, 1) * this.shake * 0.6, this.camTarget.z + rand(-1, 1) * this.shake);
     const line = this.dlg?.lines[this.dlg.i];
     if (line?.cine) { // comic panel: leave the hero and frame the place the chronicle is speaking of
-      const shot = CUTS[line.shot ?? 0];
+      const shot = line.shot === -1 && this.cutView ? this.cutView : CUTS[line.shot ?? 0];
       cam.alpha = -Math.PI / 2 + shot[5]; cam.beta = shot[4]; cam.radius = shot[3]; cam.target.set(shot[0], shot[1], shot[2]);
     }
     this.followSun(p.x, p.z); this.flicker();
@@ -1407,6 +1660,9 @@ export class Game {
       if (e.def.boss || e.def.elite) boss = e;
     }
     this.audio.intensity += (heat - this.audio.intensity) * Math.min(1, dt * 1.5);
+    const zid = zoneAt(p.x, p.z).id;
+    this.audio.mood = this.dlg?.lines[this.dlg.i]?.cine ? 'story' : heat >= 1 ? 'boss' : heat >= 0.85 ? 'elite' : heat > 0 ? 'battle' : this.flying ? 'flight'
+      : zid === 'vault' ? 'dungeon' : inSafe(p.x, p.z) ? 'town' : zid === 'jungle' ? 'jungle' : zid === 'desert' ? 'desert' : 'explore';
 
     // HUD
     this.hud.bars(p.hp, this.maxHp, p.mana, 100, p.xp / this.xpNeed(), p.level, p.potions);
@@ -1422,7 +1678,7 @@ export class Game {
       const sq = this.sideTarget(); if (sq) dots.push({ x: sq.x, z: sq.z, k: 'side' });
       for (const r of this.remotes.values()) dots.push({ x: r.x, z: r.z, k: 'ally' });
       const st = this.step;
-      for (const n of this.npcs) dots.push({ x: n.x, z: n.z, k: st?.kind === 'talk' && st.npc === n.def.id ? 'talk' : 'npc' });
+      for (const n of this.npcs) if (!n.off) dots.push({ x: n.x, z: n.z, k: st?.kind === 'talk' && st.npc === n.def.id ? 'talk' : 'npc' });
       const o = this.objective(); if (o && st?.kind !== 'talk') dots.push({ x: o.x, z: o.z, k: 'goal' });
       if (this.portal) dots.push({ x: PORTAL_POS.x, z: PORTAL_POS.z, k: 'portal' });
       this.hud.minimap(p.x, p.z, p.facing, dots);
@@ -1444,8 +1700,8 @@ export class Game {
     this.addShot(x + dx, z + dz, dx * speed, dz * speed, 1.5, dmg, 0.9, new Color3(0.9, 1, 0.3));
     this.net?.send({ t: 'shot', x: x + dx, z: z + dz, vx: dx * speed, vz: dz * speed, d: dmg });
   }
-  private enemyHazard(x: number, z: number, r: number, t: number, dmg: number) {
-    this.addHazard(x, z, r, t, dmg, false); this.net?.send({ t: 'haz', x, z, r, d: t, dmg });
+  private enemyHazard(x: number, z: number, r: number, t: number, dmg: number, minor = false) {
+    this.addHazard(x, z, r, t, dmg, false, minor ? MINOR : undefined); this.net?.send({ t: 'haz', x, z, r, d: t, dmg, mi: minor ? 1 : 0 });
   }
 
   private updateEnemies(dt: number) {
@@ -1473,7 +1729,15 @@ export class Game {
       if (far) continue;
       const dx = tg ? (tg.x - pos.x) / (dist || 0.001) : 0, dz = tg ? (tg.z - pos.z) / (dist || 0.001) : 1;
       e.cd -= dt; e.special -= dt;
-      const speed = def.speed * (e.enraged ? 1.35 : 1);
+      const T = def.trait; let speed = def.speed * (e.enraged ? 1.35 : 1); e.tt -= dt;
+      if (T === 'frenzy') speed *= 1.5 - 0.5 * e.hp / e.maxHp;
+      else if (T === 'ambush' && e.n === 0) speed *= 1.7;
+      else if (T === 'regen' && e.tt <= 0 && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.025 * dt);
+      else if (T === 'phase') {
+        if (e.veil > 0) { e.veil -= dt; if (e.veil <= 0) this.setVeil(e, 1); }
+        else if (e.tt <= 0 && e.state === 'chase') { e.veil = 1.5; e.tt = 5; this.setVeil(e, 0.22); }
+      }
+      const wind = def.windup * (T === 'snipe' ? 1.9 : T === 'brute' ? 1.6 : 1), reach = def.range + (T === 'snipe' ? 6 : 0);
       const step = (sx: number, sz: number, sp: number) => { pos.x += sx * sp * dt; pos.z += sz * sp * dt; e.moving = 1; };
       const face = (fx: number, fz: number) => {
         let d = Math.atan2(fx, fz) - e.rig.root.rotation.y; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
@@ -1482,15 +1746,16 @@ export class Game {
 
       switch (e.state) {
         case 'idle':
-          if (dist < def.aggro) e.state = 'chase';
+          if (dist < def.aggro) e.state = 'chase'; else this.wander(e, dt);
           break;
         case 'chase': {
           face(dx, dz);
           if (def.boss && e.hp < e.maxHp * 0.5 && !e.enraged) {
-            e.enraged = true; this.audio.bossRoar(); this.shake = 0.5; this.announce(tr('{0} calls for aid', tr(def.name)));
+            e.enraged = true; e.aura?.setFloat('power', 1); e.aura?.setColor3('color', new Color3(1, 0.22, 0.08)); this.audio.bossRoar(); this.shake = 0.5; this.announce(tr('{0} calls for aid', tr(def.name)));
             for (let k = 0; k < 4; k++) { const s = this.spawnEnemy(def.summon ?? this.region.kinds[1], pos.x + Math.cos(k * 1.57) * 5, pos.z + Math.sin(k * 1.57) * 5); s.state = 'chase'; }
             this.ring(pos.x, pos.z, 1, 9, new Color3(0.4, 1, 0.6), 0.6);
           }
+          if (tg && T && this.traitMove(e, tg, dist, dx, dz, dt, speed)) break;
           if (def.specials && e.special <= 0 && dist < 18 && tg) {
             const sp = def.specials[e.spIdx++ % def.specials.length]; const cool = def.boss ? (e.enraged ? 4.2 : 6.5) : 6;
             const wind = e.enraged ? 0.8 : 1;
@@ -1512,24 +1777,20 @@ export class Game {
             break;
           }
           if (def.ranged) {
-            if (dist > def.range) step(dx, dz, speed); else if (dist < 5) step(-dx, -dz, speed * 0.7);
-            if (dist <= def.range + 1 && e.cd <= 0) { e.state = 'windup'; e.t = def.windup; }
+            if (dist > reach) step(dx, dz, speed); else if (dist < (T === 'kite' ? 8.5 : 5)) step(-dx, -dz, speed * (T === 'kite' ? 1.15 : 0.7));
+            if (dist <= reach + 1 && e.cd <= 0) { e.state = 'windup'; e.t = wind; }
           } else {
             if (dist > def.range * 0.75) step(dx, dz, speed);
-            if (dist <= def.range && e.cd <= 0) { e.state = 'windup'; e.t = def.windup; }
+            if (dist <= def.range && e.cd <= 0) { e.state = 'windup'; e.t = wind; }
           }
           break;
         }
         case 'windup':
-          face(dx, dz); e.t -= dt; e.atk = clamp(1 - e.t / def.windup, 0, 1) * 0.6;
+          face(dx, dz); e.t -= dt; e.atk = clamp(1 - e.t / wind, 0, 1) * 0.6;
           if (e.t <= 0) {
-            e.state = 'chase'; e.cd = def.atkCd; e.atk = -1;
-            if (def.ranged) { this.enemyShot(pos.x, pos.z, dx, dz, e.dmg); this.audio.arrow(); }
-            else {
-              this.audio.swing();
-              this.addArc(pos.x, pos.z, e.rig.root.rotation.y, def.range * 0.4, def.range + 0.6, 0.9, new Color3(1, 0.3, 0.2), 0.16);
-              if (tg && dist <= def.range + 0.7) this.hurtTarget(tg.id, e.dmg * rand(0.85, 1.15));
-            }
+            e.state = 'chase'; e.cd = def.atkCd * (T === 'frenzy' ? 0.45 + 0.55 * e.hp / e.maxHp : 1); e.atk = -1;
+            if (!tg) break;
+            if (def.ranged) this.traitShot(e, tg, dx, dz); else this.traitStrike(e, tg, dist, targets);
           }
           break;
         case 'cast':
@@ -1615,11 +1876,17 @@ export class Game {
 
   private updateHazards(dt: number) {
     const p = this.p;
+    for (let i = this.waves.length - 1; i >= 0; i--) { // shockwaves of the great blows
+      const w = this.waves[i]; w.t += dt; const k = w.t / 0.55;
+      if (k >= 1) { w.d.mesh.dispose(false, true); this.waves.splice(i, 1); continue; }
+      w.d.mat.setFloat('fill', k); w.d.mat.setFloat('time', this.time); w.d.mat.setFloat('alpha', 1 - k * k);
+    }
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const h = this.hazards[i]; h.t -= dt;
-      (h.mesh.material as StandardMaterial).alpha = 0.22 + 0.18 * Math.sin(this.time * 18);
+      h.mat.setFloat('fill', clamp(1 - h.t / h.t0, 0, 1)); h.mat.setFloat('time', this.time); // the pool fills as the blow comes; no flashing
       if (h.t > 0) continue;
-      this.ring(h.x, h.z, 1, h.r + 0.2, h.friendly ? h.color : new Color3(1, 0.4, 0.1), 0.4); this.burst(this.dust, h.x, 0.4, h.z, 16); this.burst(this.sparks, h.x, 0.6, h.z, 20);
+      this.ring(h.x, h.z, 1, h.r + 0.2, h.friendly ? h.color : new Color3(1, 0.4, 0.1), 0.4);
+      if (!h.friendly && h.color !== MINOR && h.r >= 3) { const d = makeDecal(this.scene, 2, new Color3(1, 0.5, 0.15)); d.mesh.position.x = h.x; d.mesh.position.z = h.z; d.mesh.scaling.set(h.r * 1.5, 1, h.r * 1.5); this.waves.push({ d, t: 0 }); } this.burst(this.dust, h.x, 0.4, h.z, 16); this.burst(this.sparks, h.x, 0.6, h.z, 20);
       if (Math.hypot(p.x - h.x, p.z - h.z) < 30) { this.audio.slam(); this.shake = Math.max(this.shake, h.r > 5 ? 0.6 : 0.3); }
       if (h.friendly) { if (h.dmg > 0) this.areaHit(h.x, h.z, h.r, h.dmg, 1.2); }
       else if (Math.hypot(p.x - h.x, p.z - h.z) < h.r && this.rig.root.position.y < 2) this.hurtPlayer(h.dmg);
@@ -1703,12 +1970,20 @@ export class Game {
     }
     return r;
   }
+  /** Builds (or rebuilds) an ally's body: their own hero, or the legend the whole party is playing in this scene. */
+  private remoteBody(r: Remote) {
+    if (r.rig) { this.dropShadows(r.rig); disposeRig(r.rig); }
+    const look = customLook({ ...DEFAULT_CUSTOM, ...r.cu });
+    r.rig = buildHumanoid(this.scene, this.role ? { ...look, ...ROLE_LOOK[this.role] } : look);
+    r.rig.root.scaling.setAll(this.role === 'ravana' ? 1.3 : 1.12); r.rig.root.position.set(r.x, r.y, r.z); this.castShadows(r.rig);
+  }
   private removeRemote(r: Remote) { if (r.rig) { this.dropShadows(r.rig); disposeRig(r.rig); r.rig = null; } this.remoteMount(r, ''); }
   /** Gives an ally the horse they are riding (or takes it away), so the whole party sees it. */
   private remoteMount(r: Remote, id: string) {
     if (r.mountId === id) return;
     if (r.mount) { disposeBeast(r.mount); r.mount = null; }
-    const def = MOUNTS.find((m) => m.id === id); r.mountId = def ? id : '';
+    const def = MOUNTS.find((m) => m.id === id), fly = id === DANDU.id; r.mountId = def || fly ? id : '';
+    if (fly) { r.mount = buildDandu(this.scene); for (const m of r.mount.meshes) this.world?.shadow?.addShadowCaster(m, false); } // an ally flying as Ravana
     if (def) { r.mount = buildBeast(this.scene, def.spec); for (const m of r.mount.meshes) { this.world?.shadow?.addShadowCaster(m, false); this.glow?.addExcludedMesh(m); } }
   }
 
@@ -1722,7 +1997,11 @@ export class Game {
       const root = r.rig.root; root.position.set(r.x, r.y, r.z); root.rotation.y = r.f;
       root.rotation.x = r.rig.glb ? 0 : r.dead ? Math.min(1.5, root.rotation.x + dt * 5) : 0;
       this.remoteMount(r, r.dead ? '' : r.ride);
-      if (r.mount) { const b = r.mount.root; b.position.set(r.x, 0, r.z); b.rotation.y = r.f; animateBeast(r.mount, r.animT * 1.3, r.moving); }
+      if (r.mount) {
+        const b = r.mount.root; b.position.set(r.x, 0, r.z); b.rotation.y = r.f;
+        if (r.mountId === DANDU.id) { b.position.y = Math.max(0, r.rig.root.position.y - (r.mount.back - 0.42)); const flap = Math.sin(r.animT * 9) * 0.34, w = (r.mount as Flyer).wings; w[0].rotation.x = flap; w[1].rotation.x = -flap; }
+        else animateBeast(r.mount, r.animT * 1.3, r.moving);
+      }
       animateRig(r.rig, r.animT, r.dead || r.mount ? 0 : r.moving, r.whirl ? 0.35 : r.atk, r.dead);
     }
   }
@@ -1733,7 +2012,7 @@ export class Game {
     this.netT -= dt;
     if (this.netT <= 0) {
       this.netT = 0.08;
-      net.send({ t: 'p', x: q(p.x), z: q(p.z), f: q(p.facing), m: q(moving), w: p.whirlT > 0 ? 1 : 0, y: q(this.rig.root.position.y), h: q(p.hp / this.maxHp), d: p.dead ? 1 : 0, r: p.riding ? p.mountId : '' });
+      net.send({ t: 'p', x: q(p.x), z: q(p.z), f: q(p.facing), m: q(moving), w: p.whirlT > 0 ? 1 : 0, y: q(this.rig.root.position.y), h: q(p.hp / this.maxHp), d: p.dead ? 1 : 0, r: p.riding ? (this.flying ? DANDU.id : p.mountId) : '' });
     }
     if (!net.isHost) return;
     this.snapT -= dt;
@@ -1754,7 +2033,7 @@ export class Game {
       case 'hello': {
         const r = this.getRemote(from); const known = !!r.rig;
         r.name = String(m.cu?.name ?? r.name).slice(0, 14); this.removeRemote(r);
-        r.rig = buildHumanoid(this.scene, customLook({ ...DEFAULT_CUSTOM, ...m.cu })); r.rig.root.scaling.setAll(1.12); this.castShadows(r.rig);
+        r.cu = m.cu; this.remoteBody(r);
         if (!known) this.sendHello();
         break;
       }
@@ -1773,7 +2052,7 @@ export class Game {
       case 'stun': if (host) this.stunArea(m.x, m.z, clamp(m.r, 0, 12), clamp(m.d, 0, 3)); break;
       case 'hurt': if (from === 1) this.hurtPlayer(m.d); break;
       case 'shot': if (from === 1) this.addShot(m.x, m.z, m.vx, m.vz, 1.5, m.d, 0.9, new Color3(0.9, 1, 0.3)); break;
-      case 'haz': if (from === 1) this.addHazard(m.x, m.z, m.r, m.d, m.dmg, false); break;
+      case 'haz': if (from === 1) this.addHazard(m.x, m.z, m.r, m.d, m.dmg, false, m.mi ? MINOR : undefined); break;
       case 'adv': { const st = this.step; if (host && m.st === this.stage && st && (st.kind === 'talk' || st.kind === 'examine')) this.advance(); break; }
       case 'toast': if (from === 1) this.hud.toast(String(m.m)); break;
       case 'die': if (from === 1) { const e = this.enemies.find((x) => x.id === m.id); if (e) { e.rig.root.position.x = m.x; e.rig.root.position.z = m.z; this.deathFx(e); } } break;
@@ -1783,7 +2062,7 @@ export class Game {
         if (m.ch !== this.chapter) this.loadRegion(clamp(m.ch, 0, REGIONS.length - 1));
         if (m.st !== this.netStage || m.k !== this.netKills) {
           const n = this.story.steps.length; const done = m.st >= n && this.netStage < n; const moved = m.st !== this.netStage;
-          this.netStage = m.st; this.netKills = m.k; if (moved) this.syncStep(); else this.questHud();
+          this.netStage = m.st; this.netKills = m.k; if (moved) { this.syncStep(); if (!done) this.stepCut(); } else this.questHud();
           if (done && !this.dlg && this.chapter === REGIONS.length - 1) document.getElementById('victory')!.classList.remove('hidden');
         }
         for (const row of m.e as any[]) {

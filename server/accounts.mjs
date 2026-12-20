@@ -42,9 +42,9 @@ const sha = (t) => createHash('sha256').update(t).digest('hex');
 
 /** A few tries per address: enough for a mistyped password, not for guessing one. */
 const tries = new Map();
-function limited(ip) {
-  const now = Date.now(), t = tries.get(ip);
-  if (!t || now - t.at > 10 * 60 * 1000) { tries.set(ip, { at: now, n: 1 }); if (tries.size > 5000) tries.clear(); return false; }
+function limited(who) {
+  const now = Date.now(), t = tries.get(who);
+  if (!t || now - t.at > 10 * 60 * 1000) { tries.set(who, { at: now, n: 1 }); if (tries.size > 5000) tries.clear(); return false; }
   return ++t.n > 20;
 }
 
@@ -81,11 +81,14 @@ export async function handleApi(req, res) {
     if (!pg) { reply(503, { error: 'Accounts are not set up on this server' }); return true; }
 
     if (req.method === 'POST' && (path === '/api/register' || path === '/api/login')) {
-      if (limited(req.socket.remoteAddress || '')) { reply(429, { error: 'Too many attempts. Wait a few minutes' }); return true; }
+      // behind a host's proxy (Render and the like) every visitor arrives from the proxy's address, so the forwarded one is used
+      const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+      if (limited(`ip:${ip}`)) { reply(429, { error: 'Too many attempts. Wait a few minutes' }); return true; }
       const body = await readJson(req); const username = String(body.username ?? '').trim(), password = String(body.password ?? '');
       if (!USER_RE.test(username)) { reply(400, { error: 'Usernames are 3 to 20 letters, digits or _' }); return true; }
       if (password.length < 8 || password.length > 100) { reply(400, { error: 'Passwords are 8 to 100 characters' }); return true; }
       const key = username.toLowerCase();
+      if (limited(`user:${key}`)) { reply(429, { error: 'Too many attempts. Wait a few minutes' }); return true; } // guessing one account from many addresses
       if (path === '/api/register') {
         const salt = randomBytes(16).toString('hex'); const hash = (await hashPass(password, salt)).toString('hex');
         const r = await pg.query('INSERT INTO tlk_users (username, username_key, pass_hash, salt) VALUES ($1, $2, $3, $4) ON CONFLICT (username_key) DO NOTHING RETURNING id', [username, key, hash, salt]);

@@ -3,7 +3,7 @@ import { GameAudio } from './game/audio';
 import { CLASSES, CLOTHS, Custom, METALS, SKINS } from './game/data';
 import { Game } from './game/game';
 import { lang, setLang, tr, translatePage } from './game/i18n';
-import { preloadModels } from './game/models';
+import { preloadModels, preloadProps } from './game/models';
 import { REGIONS } from './game/data';
 import { Net, listParties } from './game/net';
 
@@ -15,7 +15,7 @@ const game = new Game($('c') as HTMLCanvasElement, audio);
 
 /* ---------- title ---------- */
 const info = game.regionInfo;
-$('menuTag').textContent = tr('Chapter {0} · {1}, {2} · {3}', 'I II III IV V'.split(' ')[info.index], tr(info.name), tr(info.title), tr(info.era));
+$('menuTag').textContent = tr('Chapter {0} · {1}, {2} · {3}', 'I II III IV V VI'.split(' ')[info.index], tr(info.name), tr(info.title), tr(info.era));
 $('menuLore').textContent = `${tr('An ancient seal beneath the island is breaking.')} ${tr(info.intro)}`;
 $('help').innerHTML = `<div class="desk"><b>${tr('Move')}</b> WASD · <b>${tr('Attack')}</b> ${tr('hold left mouse')} · <b>${tr('Talk / examine')}</b> T · <b>${tr('Skills')}</b> Q E R F ·
   <b>${tr('Dodge')}</b> Space · <b>${tr('Potion')}</b> H · <b>${tr('Bag')}</b> I · <b>${tr('Skill tree')}</b> K · <b>${tr('Mount')}</b> Z · <b>${tr('Map')}</b> Tab · <b>${tr('Zoom')}</b> ${tr('wheel')}</div>
@@ -92,14 +92,20 @@ $('pLangEn').addEventListener('click', () => { game.setPaused(false); setLang('e
 const gated = ['btnStart', 'btnHero', 'btnCoop'].map((id) => $(id) as HTMLButtonElement);
 const startLabel = $('btnStart').textContent!;
 for (const b of gated) b.disabled = true;
-void preloadModels(game.scene, (done, total) => { $('btnStart').textContent = tr('Loading heroes {0}/{1}…', done, total); })
-  .then((n) => {
+void Promise.all([preloadModels(game.scene, (done, total) => { $('btnStart').textContent = tr('Loading heroes {0}/{1}…', done, total); }), preloadProps(game.scene)])
+  .then(([n, props]) => {
+    if (props) game.propsReady();
     if (!n) return;
     game.modelsReady();
     // the models carry their own painted skin and armour, so only an overall colour tint applies
     $('fSkin').classList.add('hidden'); $('fMetal').classList.add('hidden'); $('lblCloth').textContent = tr('Colour');
   })
-  .finally(() => { for (const b of gated) b.disabled = false; $('btnStart').textContent = startLabel; });
+  .finally(() => {
+    for (const b of gated) b.disabled = false; $('btnStart').textContent = startLabel;
+    // the scene behind the menu stays covered until the scenery is in and its shaders are compiled, so the half-built world is never seen
+    const reveal = () => document.body.classList.remove('loading');
+    game.scene.executeWhenReady(() => setTimeout(reveal, 250)); setTimeout(reveal, 4000);
+  });
 
 /* ---------- hero creator ---------- */
 let cu: Custom = game.getCustom();
@@ -142,8 +148,13 @@ const note = (text: string, err = false) => { $('coopNote').textContent = text; 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 let lobbyTimer = 0, joining = false;
 
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+let rooms: Awaited<ReturnType<typeof listParties>> = [], drawn = '';
+const busy = (on: boolean) => { for (const b of document.querySelectorAll<HTMLButtonElement>('#menuCoop .act, #coopList button')) b.disabled = on || b.dataset.full === '1'; };
+const status = (k: 'on' | 'off' | 'wait') => { $('coopStatus').className = `status ${k}`; $('coopStatus').querySelector('b')!.textContent = tr(k === 'on' ? 'Online' : k === 'off' ? 'Offline' : 'Connecting…'); };
+
 async function party(code: string | null) {
-  if (joining) return; joining = true;
+  if (joining) return; joining = true; busy(true);
   const net = new Net(); note(tr('Connecting…'));
   try {
     const name = ($('coopName') as HTMLInputElement).value.trim() || tr("{0}'s party", cu.name);
@@ -151,31 +162,53 @@ async function party(code: string | null) {
     localStorage.setItem('the-last-kingdom-server', urlBox.value.trim());
     clearInterval(lobbyTimer); game.setCustom(cu); begin(net);
   } catch (e) { note(tr((e as Error).message), true); }
-  joining = false;
+  joining = false; busy(false);
+}
+
+/** Draws the party list; it is left alone when nothing changed, so it does not flicker or lose the pointer between refreshes. */
+function drawParties() {
+  const q = ($('coopSearch') as HTMLInputElement).value.trim().toLowerCase();
+  const shown = rooms.filter((r) => !q || r.name.toLowerCase().includes(q) || r.host.toLowerCase().includes(q));
+  const key = JSON.stringify([shown, q]); if (key === drawn) return; drawn = key;
+  const list = $('coopList');
+  $('coopCount').textContent = rooms.length ? tr('{0} parties · {1} players online', rooms.length, rooms.reduce((n, r) => n + r.players, 0)) : '';
+  list.innerHTML = shown.length ? '' : `<div class="none"><b>⚔</b>${rooms.length ? tr('No party matches your search.') : tr('No open parties right now. Create one and others will see it here.')}</div>`;
+  for (const r of shown) {
+    const full = r.players >= r.max, seats = Array.from({ length: r.max }, (_, i) => `<i class="${i < r.players ? 'on' : ''}"></i>`).join('');
+    const d = document.createElement('div'); d.className = `party${full ? ' full' : ''}`;
+    d.innerHTML = `<span class="ch" title="${esc(tr(REGIONS[r.ch]?.name ?? ''))}">${ROMAN[r.ch] ?? '?'}</span><span class="who"><b>${esc(r.name)}</b><small>${tr('Host: {0}', esc(r.host))} · ${tr(REGIONS[r.ch]?.name ?? '')}</small></span><span class="seats" title="${tr('Players in this party')}">${seats}<em>${r.players}/${r.max}</em></span>`;
+    const b = document.createElement('button'); b.textContent = full ? tr('Full') : tr('Join'); b.disabled = full || joining; if (full) b.dataset.full = '1';
+    b.addEventListener('click', () => void party(r.code)); d.appendChild(b);
+    list.appendChild(d);
+  }
 }
 
 async function refreshParties() {
-  const list = $('coopList');
   try {
-    const rooms = await listParties(urlBox.value.trim());
+    const got = await listParties(urlBox.value.trim());
     if ($('menuCoop').classList.contains('hidden')) return;
-    list.innerHTML = rooms.length ? '' : `<div class="none">${tr('No open parties right now. Create one and others will see it here.')}</div>`;
-    for (const r of rooms) {
-      const d = document.createElement('div'); d.className = 'party';
-      d.innerHTML = `<span><b>${esc(r.name)}</b><small>${esc(r.host)} · ${tr(REGIONS[r.ch]?.name ?? '')} · ${r.players}/${r.max}</small></span>`;
-      const b = document.createElement('button'); b.textContent = tr('Join'); b.addEventListener('click', () => void party(r.code)); d.appendChild(b);
-      list.appendChild(d);
-    }
-    if ($('coopNote').classList.contains('err')) note('');
+    rooms = got; status('on'); drawParties();
+    if ($('coopNote').classList.contains('err') && !joining) note('');
   } catch (e) {
-    list.innerHTML = `<div class="none">${tr('Party server not reachable.')}</div>`;
+    rooms = []; drawn = ''; status('off'); $('coopCount').textContent = '';
+    $('coopList').innerHTML = `<div class="none"><b>⚠</b>${tr('Party server not reachable.')}</div>`;
     note(tr((e as Error).message), true); ($('coopAdv') as HTMLDetailsElement).open = true;
   }
 }
 const openLobby = () => {
   audio.start(); show('menuCoop'); ($('coopName') as HTMLInputElement).placeholder = tr("{0}'s party", cu.name);
+  $('coopHero').textContent = `${cu.name} · ${tr(CLASSES[cu.cls].name)}`; drawn = ''; status('wait');
   void refreshParties(); clearInterval(lobbyTimer); lobbyTimer = window.setInterval(() => void refreshParties(), 4000);
 };
+$('coopSearch').addEventListener('input', drawParties);
+$('coopQuick').addEventListener('click', () => {
+  const r = rooms.find((x) => x.players < x.max);
+  if (r) void party(r.code); else note(tr('No open party to join right now. Create one!'), true);
+});
+$('coopHeroBtn').addEventListener('click', () => { clearInterval(lobbyTimer); $('btnHero').click(); });
+$('coopCode').addEventListener('input', () => { const c = $('coopCode') as HTMLInputElement; c.value = c.value.toUpperCase().replace(/[^A-Z]/g, ''); });
+$('coopCode').addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') $('coopJoin').click(); });
+$('coopName').addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') $('coopHost').click(); });
 $('btnCoop').addEventListener('click', openLobby);
 $('coopRefresh').addEventListener('click', () => void refreshParties());
 urlBox.addEventListener('change', () => void refreshParties());
@@ -186,6 +219,18 @@ $('coopJoin').addEventListener('click', () => {
   void party(code);
 });
 $('coopBack').addEventListener('click', () => { clearInterval(lobbyTimer); show('menuMain'); });
+
+// phones: go full screen and ask the browser to hold landscape (Android honours this; iPhones show the rotate screen instead)
+const touchDevice = window.matchMedia('(pointer: coarse)').matches;
+const landscape = () => {
+  if (!touchDevice || document.fullscreenElement) return;
+  const lock = () => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape');
+  void document.documentElement.requestFullscreen?.().then(lock).catch(() => {});
+};
+for (const id of ['btnStart', 'btnHero', 'btnCoop']) $(id).addEventListener('click', landscape);
+// a solo game waits while the phone is upright
+const upright = window.matchMedia('(orientation: portrait)');
+upright.addEventListener('change', () => { if (touchDevice && upright.matches) game.setPaused(true); });
 
 // keep the page from scrolling or zooming under the game on touch devices
 document.addEventListener('gesturestart', (e) => e.preventDefault());

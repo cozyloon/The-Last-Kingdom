@@ -7,7 +7,7 @@
   <title>The Last Kingdom</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
-<body>
+<body class="loading">
   <canvas id="c"></canvas>
   <div id="labels"></div>
   <div id="goalPtr" class="hidden"><i>➤</i><b></b></div>
@@ -40,7 +40,7 @@
       </div>
       <div id="skills"></div>
     </div>
-    <div id="stick"><div id="knob"></div></div>
+    <div id="stick"></div>
     <div id="toast"></div>
     <button id="prompt" class="hidden"></button>
     <div id="dialog" class="hidden"><h4></h4><small></small><p></p><em></em></div>
@@ -124,6 +124,7 @@
         <p class="note" id="acctNote"></p>
       </div>
       <div id="help"></div>
+      <p id="credit">Developed by <b>Chathumal Sangeeth</b> · Powered by <b>Claude Fable</b></p>
     </div>
 
     <div class="card side hidden" id="menuHero">
@@ -145,18 +146,30 @@
     <div class="card hidden" id="menuCoop">
       <h2>Co-op party</h2>
       <p class="lore">Up to four heroes share one world. The host's chapter and quests lead the party; everyone keeps their own loot.</p>
+      <div class="lobbyBar">
+        <span id="coopStatus" class="status"><i></i><b></b></span>
+        <span id="coopCount"></span>
+        <span class="me">Playing as <b id="coopHero"></b><button id="coopHeroBtn" class="mini">Change hero</button></span>
+      </div>
       <div class="lobby">
-        <section>
-          <h5>Create a party</h5>
-          <label class="field">Party name <input id="coopName" maxlength="28" autocomplete="off" /></label>
-          <label class="check"><input type="checkbox" id="coopOpen" checked /> Show it in the list for anyone to join</label>
-          <div class="row"><button id="coopHost" class="primary">Create party</button></div>
-        </section>
-        <section>
-          <h5>Join a party <button id="coopRefresh" class="mini">↻</button></h5>
+        <section class="browse">
+          <h5>Open parties <button id="coopRefresh" class="mini" title="Refresh">↻</button></h5>
+          <div class="row tools"><input id="coopSearch" placeholder="Search by party or host" maxlength="28" autocomplete="off" /><button id="coopQuick" class="primary act">Quick join</button></div>
           <div id="coopList"></div>
-          <div class="row"><input id="coopCode" placeholder="CODE" maxlength="4" autocomplete="off" /><button id="coopJoin">Join</button></div>
         </section>
+        <div class="side">
+          <section>
+            <h5>Create a party</h5>
+            <label class="field">Party name <input id="coopName" maxlength="28" autocomplete="off" /></label>
+            <label class="check"><input type="checkbox" id="coopOpen" checked /> Show it in the list for anyone to join</label>
+            <div class="row"><button id="coopHost" class="primary act">Create party</button></div>
+          </section>
+          <section>
+            <h5>Join with a code</h5>
+            <p class="hint">Private parties are not listed. Ask the host for the four-letter code.</p>
+            <div class="row"><input id="coopCode" placeholder="CODE" maxlength="4" autocomplete="off" /><button id="coopJoin" class="act">Join</button></div>
+          </section>
+        </div>
       </div>
       <p class="note" id="coopNote"></p>
       <details id="coopAdv"><summary>Server address</summary><label class="field"><input id="coopUrl" autocomplete="off" /></label></details>
@@ -206,6 +219,12 @@
         wars and sent its dead back to rest. Beneath it all, something older still waits.</p>
       <button id="btnContinue" class="primary">Keep hunting</button>
     </div>
+  </div>
+
+  <div id="rotate">
+    <div class="phone"><i></i></div>
+    <h3>Rotate your phone</h3>
+    <p>The Last Kingdom is played in landscape. Turn your phone sideways to continue.</p>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

@@ -1,6 +1,11 @@
 /** Music and ambience are synthesised; combat and item sounds are CC0 recordings, with a synthesised stand-in until (or unless) each one loads. */
 const SAMPLES = ['swing', 'swing2', 'swing3', 'magic1', 'spell', 'sword-unsheathe', 'metal-small1', 'metal-small2', 'metal-small3', 'metal-ringing', 'coin', 'coin2', 'coin3',
   'bottle', 'bubble', 'chainmail1', 'cloth', 'interface1', 'giant1', 'giant2', 'giant3', 'ogre1', 'ogre2', 'ogre3', 'shade1', 'shade2', 'shade3', 'mnstr1', 'mnstr2', 'mnstr3', 'mnstr4', 'mnstr5'];
+/** The score changes with the scene: each place, a fight, a great foe, a flight and a told tale have their own music. */
+export type Mood = 'explore' | 'town' | 'jungle' | 'desert' | 'dungeon' | 'story' | 'flight' | 'battle' | 'elite' | 'boss';
+const TEMPO: Record<Mood, number> = { explore: 1, town: 1.15, jungle: 1.05, desert: 1.1, dungeon: 1.5, story: 1.3, flight: 0.82, battle: 0.72, elite: 0.66, boss: 0.6 };
+const DRONE: Record<Mood, number> = { explore: 0.085, town: 0.04, jungle: 0.06, desert: 0.07, dungeon: 0.13, story: 0.05, flight: 0.05, battle: 0.09, elite: 0.1, boss: 0.12 };
+const FIGHT = new Set<Mood>(['battle', 'elite', 'boss']);
 export class GameAudio {
   ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -18,6 +23,12 @@ export class GameAudio {
   private stepDur = 0.3;
   private buf = new Map<string, AudioBuffer>();
   intensity = 0; // 0 calm .. 1 combat
+  /** What the game is showing now; the score follows it (a fight's music lingers a moment after the last blow). */
+  mood: Mood = 'explore';
+  private cur: Mood = 'explore';
+  private moodT = 0;
+  private brass!: BiquadFilterNode;
+  private droneGain!: GainNode;
   muted = false;
   /** Volume settings, 0..1 each, kept between sessions. */
   vol = { master: 0.85, music: 0.5, sfx: 0.9 };
@@ -55,7 +66,8 @@ export class GameAudio {
 
     // drone: tonic and fifth
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 240;
-    const dg = ctx.createGain(); dg.gain.value = 0.085; lp.connect(dg); dg.connect(this.music);
+    const dg = (this.droneGain = ctx.createGain()); dg.gain.value = 0.085; lp.connect(dg); dg.connect(this.music);
+    this.brass = ctx.createBiquadFilter(); this.brass.type = 'lowpass'; this.brass.frequency.value = 1150; this.brass.connect(this.music);
     for (const r of [0.5, 0.503, 0.75]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = this.root * r; o.connect(lp); o.start(); this.droneOsc.push(o); }
 
     // night wind
@@ -120,20 +132,106 @@ export class GameAudio {
     this.noise(0.05, vol * slap, 'bandpass', 1400 + f * 4, this.music, when, 1.5);
   }
 
+  /** Plucked string (veena-like): a bright start that dies away quickly. */
+  private pluck(f: number, vol: number, when: number) {
+    this.tone(f, 0.9, 'triangle', vol, this.music, when, 0, 0.004);
+    this.tone(f * 2, 0.4, 'sine', vol * 0.35, this.music, when, 0, 0.004);
+    this.tone(f * 3.01, 0.2, 'sine', vol * 0.15, this.music, when, 0, 0.004);
+  }
+  /** Temple bell: inharmonic partials that ring on. */
+  private bell(f: number, vol: number, when: number) {
+    for (const [r, d] of [[1, 2.6], [2.76, 1.7], [5.4, 1], [8.9, 0.5]]) this.tone(f * r, d, 'sine', vol / Math.sqrt(r), this.music, when, 0, 0.003);
+  }
+  /** Held voices that swell and fade. */
+  private pad(f: number, dur: number, vol: number, when: number) {
+    this.tone(f, dur, 'triangle', vol, this.music, when, 0, dur * 0.3);
+    this.tone(f * 1.006, dur, 'sine', vol, this.music, when, 0, dur * 0.3);
+  }
+  /** War horn. */
+  private horn(f: number, dur: number, vol: number, when: number) {
+    this.tone(f, dur, 'sawtooth', vol, this.brass, when, 0, 0.07);
+    this.tone(f * 1.005, dur, 'sawtooth', vol * 0.8, this.brass, when, 0, 0.07);
+    this.tone(f * 0.5, dur, 'sawtooth', vol * 0.6, this.brass, when, 0, 0.07);
+  }
+  private bass(f: number, dur: number, vol: number, when: number) {
+    this.tone(f, dur, 'sawtooth', vol, this.brass, when, 0, 0.01);
+    this.tone(f, dur, 'sine', vol, this.music, when, 0, 0.01);
+  }
+
+  /** The score turns to a new scene: the bar starts over and the change is marked. */
+  private enter(m: Mood) {
+    const ctx = this.ctx!, was = this.cur, R = this.root; this.cur = m; this.step = 0; this.nextT = ctx.currentTime + 0.15;
+    this.droneGain.gain.setTargetAtTime(DRONE[m], ctx.currentTime, 0.8);
+    if (FIGHT.has(m) && (!FIGHT.has(was) || m === 'boss')) {
+      for (let i = 0; i < 6; i++) this.drum(70 + i * 9, 0.22 + i * 0.05, i * 0.022 * (6 - i * 0.4), 0.5);
+      this.horn(R * (m === 'boss' ? 0.5 : 1), m === 'boss' ? 2.6 : 1.1, 0.08, 0);
+      if (m === 'boss') { this.tone(R * 0.25, 3, 'sawtooth', 0.1, this.brass, 0, 0, 0.3); this.noise(2.2, 0.07, 'highpass', 4000, this.music, 0); }
+    } else if (m === 'story') this.bell(R * 4, 0.035, 0);
+    else if (m === 'town') [0, 4, 7].forEach((n, i) => this.pluck(R * 2 * Math.pow(2, this.scale[n] / 12), 0.06, i * 0.16));
+    else if (m === 'dungeon') { this.bell(R, 0.05, 0); this.tone(R * 0.25, 3, 'sine', 0.12, this.music, 0, 0, 0.5); }
+    else if (m === 'flight') [0, 2, 4, 7, 9].forEach((n, i) => this.pluck(R * 2 * Math.pow(2, this.scale[n] / 12), 0.06, i * 0.09));
+    else if (FIGHT.has(was)) this.flute(R * 2, 2.4, 0.07, 0.1);
+  }
+
   private schedule() {
     const ctx = this.ctx; if (!ctx || ctx.state !== 'running') return;
-    const S = this.scale, I = this.intensity; const dur = this.stepDur - I * 0.05;
+    if (this.mood === this.cur) this.moodT = ctx.currentTime;
+    else if (!(FIGHT.has(this.cur) && !FIGHT.has(this.mood)) || ctx.currentTime - this.moodT > 2.5) this.enter(this.mood);
+    const M = this.cur, S = this.scale, R = this.root; const dur = this.stepDur * TEMPO[M];
+    const hz = (i: number, oct = 1) => R * oct * Math.pow(2, S[Math.max(0, Math.min(S.length - 1, i))] / 12);
+    const walk = (span = 2) => (this.note = Math.max(0, Math.min(S.length - 1, this.note + Math.floor(Math.random() * (span * 2 + 1)) - span)));
     while (this.nextT < ctx.currentTime + 0.4) {
-      const when = this.nextT - ctx.currentTime; const s = this.step % 16;
-      if (s % 2 === 0 && Math.random() < (I > 0.5 ? 0.7 : 0.45)) {
-        this.note = Math.max(0, Math.min(S.length - 1, this.note + Math.floor(Math.random() * 5) - 2));
-        this.flute(this.root * 2 * Math.pow(2, S[this.note] / 12), 1.1 + Math.random() * 0.9, 0.085, when);
+      const when = Math.max(0, this.nextT - ctx.currentTime); const s = this.step % 16, bar = Math.floor(this.step / 16);
+      switch (M) {
+        case 'explore': // the open road: flute over a walking drum
+          if (s % 2 === 0 && Math.random() < 0.45) this.flute(hz(walk(), 2), 1.1 + Math.random() * 0.9, 0.085, when);
+          if ([0, 3, 6, 8, 11, 14].includes(s)) this.drum(s % 8 === 0 ? 62 : 84, 0.09, when, 0.3);
+          break;
+        case 'town': // a safe place: plucked strings, no drums
+          if (s % 2 === 0) this.pluck(hz([0, 2, 4, 7, 4, 2, 4, 2][s / 2]), 0.06, when);
+          if (s === 0 && bar % 2 === 0) this.flute(hz(walk(1), 2), 2.6, 0.06, when);
+          if (s === 8 && Math.random() < 0.5) this.bell(hz(4, 4), 0.018, when);
+          break;
+        case 'jungle': // rain forest: slow flute, log drums, birds
+          if (s % 4 === 0 && Math.random() < 0.5) this.flute(hz(walk(), 2), 1.8, 0.07, when);
+          if ([0, 5, 10, 13].includes(s)) this.drum(260, 0.07, when, 0.2);
+          if (s === 8) this.drum(58, 0.1, when, 0.2);
+          if (Math.random() < 0.07) { const b = 1800 + Math.random() * 900; this.tone(b, 0.18, 'sine', 0.02, this.verb, when, b * 1.4, 0.03); this.tone(b * 1.2, 0.14, 'sine', 0.016, this.verb, when + 0.22, b, 0.03); }
+          break;
+        case 'desert': // dry sands: a lone string and a frame drum
+          if (s % 2 === 0 && Math.random() < 0.6) { const n = walk(1); this.pluck(hz(n), 0.085, when); if (Math.random() < 0.35) this.pluck(hz(n + 1), 0.05, when + dur * 0.5); }
+          if ([0, 6, 10].includes(s)) this.drum(74, 0.12, when, 0.25);
+          if (s === 3 || s === 13) this.drum(190, 0.06, when, 0.8);
+          break;
+        case 'dungeon': // under the earth: bells, a held dissonance, a heartbeat
+          if (s === 0) this.pad(hz(bar % 2 ? 1 : 0, 0.5), dur * 15, 0.05, when);
+          if (s % 4 === 2 && Math.random() < 0.45) this.bell(hz(walk(2), 2), 0.03, when);
+          if (s === 0 || s === 2) this.drum(42, 0.14, when, 0.05);
+          break;
+        case 'story': // a tale being told: held voices and a slow string
+          if (s === 0) { this.pad(hz(0), dur * 16, 0.04, when); this.pad(hz(4), dur * 16, 0.03, when); this.pad(hz(bar % 2 ? 5 : 2), dur * 16, 0.025, when); }
+          if (s % 4 === 0) this.pluck(hz(walk(1), 2), 0.06, when);
+          if (s === 12 && bar % 2) this.flute(hz(this.note, 2), 2.2, 0.05, when);
+          break;
+        case 'flight': // on the Dandu Monara: a rising run of strings, high flute, shakers
+          this.pluck(hz([0, 2, 4, 7, 9, 7, 4, 2][s % 8], 2), s % 4 === 0 ? 0.06 : 0.04, when);
+          if (s === 0) { this.flute(hz(walk(1), 4), dur * 10, 0.045, when); this.pad(hz(0), dur * 16, 0.035, when); }
+          if (s % 2 === 1) this.noise(0.04, 0.035, 'highpass', 6000, this.music, when);
+          if (s % 8 === 0) this.drum(66, 0.12, when, 0.3);
+          break;
+        default: { // a fight, a champion, a great foe: war drums, a driving bass, horns
+          const lvl = M === 'boss' ? 2 : M === 'elite' ? 1 : 0, dv = 0.3 + lvl * 0.07;
+          if ([0, 3, 6, 8, 11, 14].includes(s) || (lvl === 2 && s % 4 === 0)) this.drum(s % 8 === 0 ? 58 : 80, dv, when, 0.35);
+          if (s % 2 === 1) this.drum(210, dv * 0.45, when, 0.9);
+          if ([2, 7, 10, 13, 15].includes(s)) this.drum(150, dv * 0.6, when, 0.7);
+          if (bar % 4 === 3 && s >= 12) this.drum(110 + (s - 12) * 20, dv * 0.8, when + dur * 0.5, 0.6);
+          if (s % 2 === 0 || lvl > 0) this.bass(hz(lvl === 2 && s % 8 >= 6 ? 1 : 0, 0.5), dur * 0.9, 0.08 + lvl * 0.015, when);
+          if (s === 0) this.horn(hz(bar % 2 ? (lvl ? 1 : 4) : 0), dur * (lvl === 2 ? 7 : 3), 0.07, when);
+          if (lvl >= 1 && s === 8) this.horn(hz(bar % 2 ? 4 : 3), dur * 3, 0.06, when);
+          if (lvl === 2) { if (s === 0) { this.pad(hz(0, 2), dur * 16, 0.035, when); this.pad(hz(bar % 2 ? 1 : 4, 2), dur * 16, 0.03, when); if (bar % 2 === 0) this.noise(1.6, 0.05, 'highpass', 5000, this.music, when); } }
+          else if (s % 4 === 2 && Math.random() < 0.5) this.flute(hz(walk(), 2), 0.5, 0.07, when);
+        }
       }
-      const dv = 0.08 + I * 0.42;
-      if ([0, 3, 6, 8, 11, 14].includes(s)) this.drum(s === 0 || s === 8 ? 62 : 84, dv, when, 0.3);
-      if (I > 0.25 && s % 2 === 1) this.drum(210, dv * 0.45, when, 0.9);
-      if (I > 0.6 && [2, 7, 10, 13, 15].includes(s)) this.drum(150, dv * 0.6, when, 0.7);
-      if (I > 0.75 && s === 0) { this.tone(this.root * 0.5, 1.4, 'sawtooth', 0.07, this.music, when, 0, 0.2); this.tone(this.root * 0.75, 1.4, 'sawtooth', 0.05, this.music, when, 0, 0.2); }
       this.nextT += dur; this.step++;
     }
     // crickets, and now and then a distant bird
